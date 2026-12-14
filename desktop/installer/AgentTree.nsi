@@ -17,7 +17,7 @@ VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "AgentTree"
 VIAddVersionKey "FileDescription" "AgentTree 安装程序"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "AgentTree contributors"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 996007-hou"
 !define MUI_WELCOMEPAGE_TITLE "安装 AgentTree ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "仅为当前用户安装。请先完全退出正在运行的 AgentTree，包括托盘中的程序。$\r$\n$\r$\n需要 Windows x64 和 WebView2 运行时。安装程序不会修改 AI 工具配置。"
 !insertmacro MUI_PAGE_WELCOME
@@ -42,6 +42,7 @@ Section "AgentTree"
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File "..\target\release\${APP}"
+  File /oname=AgentTree-LICENSE.txt "..\..\LICENSE"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   IfErrors fail
   !ifndef SANDBOX_TEST
@@ -68,6 +69,7 @@ Section "Uninstall"
   IfErrors 0 removed
     Abort "请完全退出 AgentTree 后重试。"
   removed:
+  Delete "$INSTDIR\AgentTree-LICENSE.txt"
   !ifndef SANDBOX_TEST
     ReadRegStr $0 HKCU "${RUN}" "AgentTree"
     ${If} $0 == '"$INSTDIR\${APP}" --tray'

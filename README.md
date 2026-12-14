@@ -4,11 +4,13 @@
 
 AgentTree 是一款采用 [MIT 许可证](LICENSE) 的开源 Windows AI 工作目录查看器。支持 Codex、Antigravity 和 WorkBuddy。
 
-当前为 **v0.9 Windows 桌面预览版**。支持工具检测、工作目录浏览、可选自动登记、历史导入、文件变更监听、磁盘总览、文件增长排行、空间分析、托盘运行和只读 Git 视图。详见 [开发计划与验收标准](ROADMAP.md)。
+当前为 **v0.9.1 Windows 桌面预览版**。支持工具检测、工作目录浏览、可选自动登记、历史导入、文件变更监听、磁盘总览、文件增长排行、空间分析、托盘运行和只读 Git 视图。详见 [开发计划与验收标准](ROADMAP.md)。
 
 ## Windows 快速开始
 
-**安装版**　在 Windows x64 上运行 `AgentTree-0.9.0-x64-setup.exe`。程序安装到当前用户的 `%LOCALAPPDATA%\Programs\AgentTree`，可从开始菜单启动。需要已安装 WebView2 运行时。当前预览包未签名。
+**安装版**　在 Windows x64 上运行 `AgentTree-0.9.1-x64-setup.exe`。程序安装到当前用户的 `%LOCALAPPDATA%\Programs\AgentTree`，可从开始菜单启动。安装目录包含 `AgentTree-LICENSE.txt`。当前预览包未签名。
+
+**启动故障**　如果启动时提示未检测到 WebView2，请安装或修复 Microsoft Edge WebView2 Evergreen 运行时再重试，无需重新添加目录。程序正常启动后，可在「设置与帮助 → 工具检测」查看运行时版本。
 
 **升级和卸载**　先从托盘完全退出。升级时运行新版安装程序。要卸载，请在 Windows「设置 → 应用 → 安装的应用」中选择 AgentTree。工作目录和本地索引都会保留。
 

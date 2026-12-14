@@ -1,4 +1,7 @@
-param([string]$MakeNsis = "makensis.exe")
+param(
+    [string]$MakeNsis = "makensis.exe",
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$FromVersion
+)
 $ErrorActionPreference = "Stop"
 & "$PSScriptRoot\package.ps1" -MakeNsis $MakeNsis -SandboxTest
 $desktop = (Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
@@ -15,13 +18,24 @@ function Invoke-AgentTreeInstaller([string]$File, [string]$Arguments) {
     if ($process.ExitCode -ne 0) { throw "Installer failed with code $($process.ExitCode)" }
 }
 # NSIS requires /D to be the final argument without quotation marks.
+if ($FromVersion) {
+    if ($version -eq $FromVersion) { throw "Expected a different source version" }
+    $previous = "$build\bundle\AgentTree-$FromVersion-x64-sandbox.exe"
+    Invoke-AgentTreeInstaller $previous "/S /D=$install"
+    if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $FromVersion) { throw "Old version missing" }
+}
+Set-Content -LiteralPath "$root\index-marker.txt" -Value "keep"
 Invoke-AgentTreeInstaller $setup "/S /D=$install"
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $expected) { throw "Payload mismatch" }
+$license = "$install\AgentTree-LICENSE.txt"
+if ((Get-FileHash -LiteralPath $license).Hash -ne (Get-FileHash -LiteralPath "$desktop\..\LICENSE").Hash) { throw "License mismatch" }
 Set-Content -LiteralPath $marker -Value "keep"
 Invoke-AgentTreeInstaller $setup "/S /D=$install"
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $expected) { throw "Reinstall failed" }
 if ((Resolve-Path -LiteralPath $install).Path -ne "$root\Programs\AgentTree") { throw "Unexpected installation path" }
 Invoke-AgentTreeInstaller "$install\Uninstall.exe" "/S"
 if (Test-Path -LiteralPath $exe) { throw "Application still installed" }
+if (Test-Path -LiteralPath $license) { throw "License still installed" }
+if ((Get-Content -LiteralPath "$root\index-marker.txt") -ne "keep") { throw "Marker outside installation changed" }
 if ((Get-Content -LiteralPath $marker) -ne "keep") { throw "User file was changed" }
 Write-Output "Isolated install, reinstall and uninstall passed."

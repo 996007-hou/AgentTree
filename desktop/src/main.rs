@@ -237,6 +237,15 @@ async fn explorer(
     .map_err(|e| e.to_string())?
 }
 
+fn startup_error(message: &str) -> ! {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("AgentTree 无法启动")
+        .set_description(message)
+        .show();
+    std::process::exit(1)
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
     if args.get(1).is_some_and(|s| s == "register") {
@@ -244,6 +253,11 @@ fn main() {
             std::process::exit(1)
         }
         return;
+    }
+    if tauri::webview_version().is_err() {
+        startup_error(
+            "未检测到可用的 Microsoft Edge WebView2 运行时。请从微软官网下载或修复 WebView2 Evergreen 运行时，再重新打开 AgentTree。工作目录无需重新添加。",
+        )
     }
     let mut context = tauri::generate_context!();
     if args.get(1).is_some_and(|a| a == "--tray") {
@@ -262,7 +276,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![explorer])
         .build(context)
-        .expect("AgentTree 启动失败")
+        .unwrap_or_else(|e| {
+            startup_error(&format!(
+                "请检查本地索引目录的访问权限，并确认 WebView2 运行正常。\n\n错误详情\n{e}"
+            ))
+        })
         .run(|_, event| {
             if let tauri::RunEvent::ExitRequested {
                 api, code: None, ..

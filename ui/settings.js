@@ -22,6 +22,7 @@ async function openSettings(panel) {
   const prefs = await api("preferences");
   if ($("dialog[open]")) return;
   $("#buildVersion").textContent = "AgentTree " + prefs.version;
+  $("#runtimeVersion").textContent = prefs.webview || "版本未知";
   $("#checks").replaceChildren();
   $("#diagnose").textContent = "开始检测";
   showPanel(panel);
