@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 use url::Url;
+pub mod monitor;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub const TOOLS: [&str; 3] = ["Codex", "Antigravity", "WorkBuddy"];
@@ -97,8 +98,16 @@ fn uri_path(s: &str) -> Option<String> {
 }
 
 pub fn read(tool: &str, path: &Path) -> Result<Vec<Entry>> {
+    query(tool, &open_source(path)?)
+}
+
+fn open_source(path: &Path) -> Result<Connection> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     c.busy_timeout(Duration::from_millis(600))?;
+    Ok(c)
+}
+
+fn query(tool: &str, c: &Connection) -> Result<Vec<Entry>> {
     let sql = match tool {
         "Codex" => "SELECT cwd, updated_at, 0 FROM threads WHERE cwd IS NOT NULL",
         "WorkBuddy" => {
@@ -113,18 +122,19 @@ pub fn read(tool: &str, path: &Path) -> Result<Vec<Entry>> {
     let mut rows = q.query([])?;
     let mut found = vec![];
     while let Some(row) = rows.next()? {
-        let raw: String = row.get(0)?;
+        let Ok(raw) = row.get::<_, String>(0) else {
+            continue;
+        };
         let time = match tool {
             "Antigravity" => row
-                .get::<_, Option<String>>(1)?
+                .get::<_, String>(1)
+                .ok()
                 .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
                 .map(|t| t.timestamp_millis()),
-            "Codex" => row
-                .get::<_, Option<i64>>(1)?
-                .and_then(|s| s.checked_mul(1000)),
-            _ => row.get(1)?,
+            "Codex" => row.get::<_, i64>(1).ok().and_then(|s| s.checked_mul(1000)),
+            _ => row.get(1).ok(),
         };
-        let playground = row.get::<_, Option<bool>>(2)?.unwrap_or(false);
+        let playground = row.get::<_, bool>(2).unwrap_or(false);
         let paths = if tool == "Antigravity" {
             let Ok(uris) = serde_json::from_str::<Vec<String>>(&raw) else {
                 continue;

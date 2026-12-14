@@ -8,11 +8,11 @@ use std::{
     time::Duration,
 };
 
-const HELP: &str = "AgentTree 0.1 · AI 工作目录
+const HELP: &str = "AgentTree 0.1.1 · AI 工作目录
   preview                  只读预览（默认，不保存）
   import                   合并历史记录到本机索引
   list                     查看已导入的目录
-  watch                    每 5 秒导入，显示变化，Ctrl+C 退出
+  watch                    每 5 秒检查数据库变化，Ctrl+C 退出
   add <工具> <绝对路径>     添加或恢复引用
   remove <工具> <绝对路径>  隐藏引用，保留原文件
 工具：Codex / Antigravity / WorkBuddy";
@@ -26,24 +26,14 @@ fn index() -> Result<Connection> {
     Ok(Connection::open(root.join("index.sqlite"))?)
 }
 
-fn refresh(c: &mut Connection) -> Result<()> {
+fn discover() -> Result<Vec<(&'static str, PathBuf)>> {
     let home = env::var_os("USERPROFILE")
         .or_else(|| env::var_os("HOME"))
         .ok_or("找不到用户目录")?;
     let custom = env::var_os("CODEX_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    let files = sources(Path::new(&home), custom);
-    if files.is_empty() {
-        eprintln!("未找到支持的本地数据库。")
-    }
-    for (tool, path) in files {
-        match read(tool, &path) {
-            Ok(rows) => import(c, &rows)?,
-            Err(e) => eprintln!("{tool} 数据源暂不可用，保留历史索引：{e}"),
-        }
-    }
-    Ok(())
+    Ok(sources(Path::new(&home), custom))
 }
 
 fn display(entries: &[Entry]) {
@@ -99,18 +89,32 @@ fn run() -> Result<()> {
         println!("目录引用已更新，原文件保持不变。");
         return Ok(());
     }
+    if cmd == "list" {
+        display(&list(&c)?);
+        return Ok(());
+    }
+    let mut monitor = monitor::Monitor::default();
+    let mut empty = false;
     let mut previous = None;
     loop {
-        if matches!(cmd, "preview" | "watch" | "import") {
-            refresh(&mut c)?
+        let files = discover()?;
+        if !empty && files.is_empty() {
+            eprintln!("未找到支持的本地数据库。")
         }
-        let entries = list(&c)?;
-        if previous.as_ref() != Some(&entries) {
-            if cmd == "watch" {
-                println!("检测时间 {}", Local::now().format("%H:%M:%S"))
+        empty = files.is_empty();
+        let report = monitor.poll(&mut c, &files)?;
+        for message in report.notices {
+            eprintln!("{message}");
+        }
+        if report.changed {
+            let entries = list(&c)?;
+            if previous.as_ref() != Some(&entries) {
+                if cmd == "watch" {
+                    println!("检测时间 {}", Local::now().format("%H:%M:%S"))
+                }
+                display(&entries);
+                previous = Some(entries);
             }
-            display(&entries);
-            previous = Some(entries);
         }
         if cmd != "watch" {
             break;
