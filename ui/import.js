@@ -123,7 +123,7 @@
     try {
       const result = await api("import", "", JSON.stringify(picked));
       modal.close();
-      go(home);
+      go(home, 0, true);
       const skipped = picked.length - result.visible;
       notice(
         "已确认 " +

@@ -133,7 +133,9 @@ function crumbs() {
   $("#forward").disabled = cursor === stack.length - 1;
   $("#up").disabled = !v.tool && !isDir() && !v.analysis && !v.drive;
 }
-function go(dest, offset = 0) {
+const globalView = () => !here().tool && !here().drive && !isDir();
+function go(dest, offset = 0, changed = false) {
+  const shared = globalView();
   if (offset) cursor += offset;
   else if (JSON.stringify(here()) !== JSON.stringify(dest)) {
     stack.splice(++cursor, Infinity, dest);
@@ -144,6 +146,15 @@ function go(dest, offset = 0) {
   order = isDir() ? "name" : "time";
   sign = isDir() ? 1 : -1;
   $rows.scrollTop = 0;
+  if (shared && globalView() && !changed) {
+    // These views share one scan, including a scan still in progress.
+    notice();
+    tree();
+    crumbs();
+    render();
+    if (here().analysis === "drives") refreshDrives();
+    return;
+  }
   load();
 }
 function parent() {
@@ -153,21 +164,26 @@ function parent() {
     go(v.tool ? { ...v, drive: "" } : { ...home, analysis: "drives" });
   else go(home);
 }
-async function load(poll = false) {
+async function load(poll = false, force = false) {
   if (poll && ($("dialog[open]") || !loaded || document.hidden)) return;
   loaded = false;
   const id = ++seq;
   if (!poll) {
-    stats = null;
-    diskReport = null;
-    measured.clear();
+    if (!force) {
+      stats = null;
+      diskReport = null;
+      measured.clear();
+    }
     notice();
-    files = [];
+    if (!force) files = [];
     tree();
     crumbs();
     render();
-    $("#empty").hidden = !!here().analysis;
-    $("#empty").textContent = "正在读取…";
+    if (!force) {
+      $("#empty").hidden = !!here().analysis;
+      $("#empty").textContent = "正在读取…";
+    }
+    if (here().analysis === "drives" && !diskReport) refreshDrives();
   }
   try {
     const view = here();
@@ -178,7 +194,7 @@ async function load(poll = false) {
     const data = await api("list");
     if (id !== seq) return;
     if (poll && !update && JSON.stringify(data) === JSON.stringify(links)) {
-      if (view.analysis === "drives") {
+      if (here().analysis === "drives") {
         const d = await api("disks");
         if (id === seq && d.at !== diskReport?.at) {
           diskReport = d;
@@ -198,19 +214,21 @@ async function load(poll = false) {
       tree();
       render();
     }
-    const report = update || (await api("rescan", view.tool, scope));
+    const report =
+      update ||
+      (await api(
+        globalView() && !force ? "overview" : "rescan",
+        view.tool,
+        scope,
+      ));
     if (id !== seq) return;
-    if (view.analysis === "drives") {
-      const d = await api("disks");
-      if (id !== seq) return;
-      diskReport = d;
-    }
     stats = report;
     measured = new Map(
       report.items.map((item) => [item.path.toLowerCase(), item]),
     );
     tree();
     render();
+    if (here().analysis === "drives") await refreshDrives();
   } catch (e) {
     if (id === seq) {
       if (isDir()) {
@@ -614,7 +632,7 @@ search.oninput = () => {
 $("#back").onclick = () => go(null, -1);
 $("#forward").onclick = () => go(null, 1);
 $("#up").onclick = parent;
-$("#refresh").onclick = () => load();
+$("#refresh").onclick = () => load(false, true);
 $("#locate").onclick = () => api("locate", "", selected.path);
 $("#copyPath").onclick = () => copy($("#detail").textContent);
 async function copy(text) {
@@ -710,7 +728,7 @@ async function promptFor(mode) {
       if (!p) return;
       await api("add", t, p);
     } else if (mode === "remove") await api("remove", t, path);
-    go(mode === "remove" ? here() : home);
+    go(mode === "remove" ? here() : home, 0, true);
   };
   dlg.showModal();
 }

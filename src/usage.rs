@@ -262,6 +262,7 @@ impl Cache {
         let mut changed = force || active.len() != self.sources.len();
 
         self.sources.retain(|p, _| active.contains(p));
+        let mut jobs = Vec::new();
         for p in active {
             let mut watch = None;
             if let Some(old) = self.sources.get_mut(p) {
@@ -281,9 +282,35 @@ impl Cache {
             }
             // Arm before enumerating so changes during a long traversal trigger a follow-up.
             let watch = watch.or_else(|| Watch::new(p));
-            let fresh = Snapshot::scan(p, children, watch, self.base.as_ref());
-            self.sources.insert(p.clone(), fresh);
+            jobs.push((p, watch));
             changed = true;
+        }
+        // Limit parallel directory enumeration. No per-file tasks, and no
+        // workers at all for idle polls or single-root updates.
+        let base = self.base.as_ref();
+        if jobs.len() > 1 {
+            let workers = jobs.len().min(3);
+            let pending = std::sync::Mutex::new(jobs);
+            std::thread::scope(|scope| {
+                let mut handles = Vec::new();
+                for _ in 0..workers {
+                    handles.push(scope.spawn(|| {
+                        let mut done = Vec::new();
+                        loop {
+                            let job = pending.lock().unwrap().pop();
+                            let Some((p, watch)) = job else { break };
+                            done.push((p.clone(), Snapshot::scan(p, children, watch, base)));
+                        }
+                        done
+                    }));
+                }
+                for handle in handles {
+                    self.sources.extend(handle.join().unwrap());
+                }
+            });
+        } else if let Some((p, watch)) = jobs.pop() {
+            self.sources
+                .insert(p.clone(), Snapshot::scan(p, children, watch, base));
         }
         if changed {
             self.reconcile();

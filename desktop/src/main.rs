@@ -10,7 +10,8 @@ static USAGE: std::sync::LazyLock<Mutex<agenttree::usage::Cache>> =
     std::sync::LazyLock::new(Default::default);
 static ALL: std::sync::LazyLock<Mutex<agenttree::usage::Cache>> =
     std::sync::LazyLock::new(|| Mutex::new(agenttree::usage::Cache::tracking()));
-static PENDING: Mutex<Option<Value>> = Mutex::new(None);
+// Keep the last complete response when a window is recreated from the tray.
+static LATEST: Mutex<(Value, bool)> = Mutex::new((Value::Null, false));
 static DISKS: std::sync::LazyLock<Mutex<agenttree::disks::Sampler>> =
     std::sync::LazyLock::new(Default::default);
 use std::{
@@ -59,11 +60,12 @@ fn items(dir: &Path) -> Result<Value> {
 fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
     let mut db = index()?;
     match action {
+        "drivePreview" => agenttree::disks::preview(),
         "disks" => DISKS
             .lock()
             .map_err(|_| "无法读取磁盘状态")?
             .sample(&mut db, false),
-        "usage" | "rescan" | "background" => {
+        "usage" | "overview" | "rescan" | "background" => {
             let global = path.is_empty() && tool.is_empty();
             let children = path.len() > 2;
             let paths = if children {
@@ -86,8 +88,9 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             let mut cache = (if global { &ALL } else { &USAGE })
                 .lock()
                 .map_err(|_| "请重启以恢复统计")?;
+            let first = global && LATEST.lock().unwrap().0.is_null();
             let mut report = cache
-                .poll(&paths, children, action == "rescan")
+                .poll(&paths, children, first || action == "rescan")
                 .unwrap_or(Value::Null);
             if global && !report.is_null() {
                 report["history"] = agenttree::history::capture(
@@ -107,17 +110,17 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                         let _ = disks.sample(&mut db, action == "rescan");
                     }
                 }
-                let mut pending = PENDING.lock().unwrap();
+                let mut latest = LATEST.lock().unwrap();
+                if !report.is_null() {
+                    latest.0 = report.clone();
+                    latest.1 = action == "background";
+                }
                 if action == "background" {
-                    if !report.is_null() {
-                        *pending = Some(report);
-                    }
                     return Ok(Value::Null);
                 }
-                if let Some(last) = pending.take()
-                    && report.is_null()
-                {
-                    report = last;
+                if report.is_null() && (latest.1 || action == "overview") {
+                    report = latest.0.clone();
+                    latest.1 = false;
                 }
             }
             Ok(report)

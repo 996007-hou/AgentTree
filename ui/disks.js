@@ -1,4 +1,27 @@
 let diskReport = null;
+let driveRequest = 0;
+async function refreshDrives() {
+  const request = ++driveRequest,
+    page = seq;
+  try {
+    const data = await api(stats ? "disks" : "drivePreview");
+    if (
+      page !== seq ||
+      request !== driveRequest ||
+      here().analysis !== "drives"
+    )
+      return;
+    diskReport = data;
+    renderDisks();
+  } catch (e) {
+    if (
+      page === seq &&
+      request === driveRequest &&
+      here().analysis === "drives"
+    )
+      notice("无法读取磁盘容量。" + e);
+  }
+}
 function diskCurve(row, at) {
   const points = [...row.history, { ms: at, free: row.free }];
   if (points.length < 2) return "<small>等待下一次采样</small>";
@@ -30,7 +53,7 @@ function renderDisks() {
     area.textContent = "正在读取磁盘容量…";
     return;
   }
-  const { at, rows, failed } = diskReport;
+  const { at, rows, failed, pending } = diskReport;
   const q = search.value.trim().toUpperCase();
   area.innerHTML =
     '<div class="analysisTitle"><h2>磁盘总览</h2><small>按剩余比例从低到高 · ' +
@@ -53,16 +76,18 @@ function renderDisks() {
     } = row;
     if (!(letter + " 盘").includes(q)) continue;
     const used = total - free,
-      part = Math.min(workspace, used);
+      part = Math.min(workspace ?? 0, used);
     const pct = (n) => ((100 * n) / total).toFixed(1) + "%";
     const first = history[0],
       delta = first ? free - first.free : null;
     const note = first ? "自 " + stamp(first.ms) + " 起" : "暂无历史";
-    const warning = incomplete
-      ? "部分项目未计入"
-      : workspace > used
-        ? "文件统计与系统占用不一致"
-        : "";
+    const warning = pending
+      ? "正在统计工作目录…"
+      : incomplete
+        ? "部分项目未计入"
+        : workspace > used
+          ? "文件统计与系统占用不一致"
+          : "";
     const el = document.createElement("section");
     el.className = "driveRow" + (free / total < 0.1 ? " low" : "");
     el.innerHTML =
@@ -77,16 +102,16 @@ function renderDisks() {
       pct(free) +
       "</strong></h3>" +
       '<div class="capacityBar" role="img" aria-label="已登记目录占总容量 ' +
-      pct(workspace) +
+      (pending ? "待统计" : pct(workspace)) +
       '"><span style="width:' +
       (100 * part) / total +
       '%"></span><span style="width:' +
       (100 * (used - part)) / total +
       '%"></span></div>' +
-      '<div class="driveFoot"><span>已登记 ' +
-      size(workspace) +
-      " · " +
-      pct(workspace) +
+      '<div class="driveFoot"><span>' +
+      (pending
+        ? "正在统计工作目录…"
+        : "已登记 " + size(workspace) + " · " + pct(workspace)) +
       "</span><span>已用 " +
       size(used) +
       "</span></div>" +
@@ -110,7 +135,10 @@ function renderDisks() {
         "查看 " + count + " 个工作目录 " + glyph("E76C"),
         () => go({ ...home, drive: letter }),
       );
-    else el.querySelector(".driveActions").textContent = "此盘暂无已登记目录";
+    else
+      el.querySelector(".driveActions").textContent = pending
+        ? ""
+        : "此盘暂无已登记目录";
     list.append(el);
   }
   if (!list.children.length)

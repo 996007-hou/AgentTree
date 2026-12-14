@@ -22,6 +22,32 @@ fn changed(c: &mut Cache, p: &[PathBuf], children: bool) -> serde_json::Value {
 }
 
 #[test]
+fn parallel_roots_reuse_clean_snapshots_and_preserve_totals() {
+    let d = tempdir().unwrap();
+    let roots: Vec<_> = (0..16).map(|i| d.path().join(i.to_string())).collect();
+    for root in &roots {
+        fs::create_dir(root).unwrap();
+        fs::write(root.join("data"), [1; 1024]).unwrap();
+    }
+    let mut cache = Cache::tracking();
+    let initial = changed(&mut cache, &roots, false);
+    assert_eq!(initial["count"], 16);
+    assert_eq!(initial["total"]["logical"], 16 * 1024);
+    for _ in 0..9 {
+        assert!(cache.poll(&roots, false, false).is_none());
+    }
+    for root in &roots[..5] {
+        fs::write(root.join("data"), [1; 2048]).unwrap();
+    }
+    let latest = changed(&mut cache, &roots, false);
+    let forced = cache.poll(&roots, false, true).unwrap();
+    assert_eq!(latest["total"], forced["total"]);
+    assert_eq!(forced["total"]["logical"], 21 * 1024);
+    assert_eq!(forced["growth"]["added"]["logical"], 5 * 1024);
+    assert_eq!(forced["growth"]["at"], initial["growth"]["at"]);
+}
+
+#[test]
 fn batched_metadata_matches_file_handles_across_multiple_buffers() {
     let d = tempdir().unwrap();
     let paths = [d.path().to_owned()];

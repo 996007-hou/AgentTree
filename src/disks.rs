@@ -74,6 +74,21 @@ struct Reading {
     free: i64,
 }
 
+// Until the first workspace scan finishes, show only OS counters. Never
+// record an unknown workspace size as zero in the persistent timeline.
+pub fn preview() -> Result<Value> {
+    let (drives, failed) = fixed_drives()?;
+    let rows = drives
+        .into_iter()
+        .map(
+            |d| json!({"letter":d.letter,"free":d.free,"total":d.total,"history":[],"change":null}),
+        )
+        .collect::<Vec<_>>();
+    Ok(
+        json!({"at":chrono::Utc::now().timestamp_millis(),"pending":true,"rows":rows,"failed":failed}),
+    )
+}
+
 fn fixed_drives() -> Result<(Vec<Reading>, Vec<String>)> {
     // All Windows buffers below stay alive for the duration of each call.
     let drives = unsafe { GetLogicalDrives() };
