@@ -153,6 +153,96 @@ b {
 #theme {
   margin-left: auto;
 }
+#settings {
+  width: 540px;
+}
+.pref,
+.prefActions,
+.amount {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pref {
+  justify-content: space-between;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.pref small {
+  display: block;
+  margin-top: 5px;
+  color: var(--sub);
+  line-height: 1.6;
+}
+.pref select,
+.amount {
+  flex: none;
+  width: 119px;
+  margin: 0;
+}
+.amount {
+  border: 1px solid var(--line);
+  padding: 7px;
+  border-radius: 5px;
+  gap: 4px;
+}
+.amount:focus-within {
+  outline: 2px solid var(--accent);
+}
+.pref input[type="checkbox"] {
+  appearance: none;
+  width: 42px;
+  height: 22px;
+  border-radius: 12px;
+  flex: none;
+  padding: 4px;
+  border: 1px solid var(--sub);
+}
+.pref input[type="checkbox"]:before {
+  content: "";
+  display: block;
+  background: var(--sub);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+.pref input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.pref input[type="checkbox"]:checked:before {
+  transform: translateX(20px);
+  background: var(--bg);
+}
+.pref input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.prefActions {
+  margin-top: 20px;
+  gap: 6px;
+}
+#cancelPrefs {
+  margin-left: auto;
+}
+#alert,
+#saveError {
+  background: var(--top);
+  color: var(--ink);
+  padding: 10px;
+  text-align: left;
+}
+#alert::before,
+#saveError::before {
+  content: "\e7ba";
+  font: 16px "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  color: #bc5a00;
+  margin-right: 6px;
+}
+.dark #alert::before,
+.dark #saveError::before {
+  color: #ffb572;
+}
 main {
   display: grid;
   grid-template-columns: clamp(196px, 20vw, 254px) 1fr;
@@ -260,7 +350,7 @@ article {
 .row {
   height: 38px;
   border-radius: 4px;
-  margin: 1px 0;
+  margin: 0 0 1px;
 }
 .row > span {
   min-width: 0;

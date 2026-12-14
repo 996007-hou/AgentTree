@@ -159,26 +159,24 @@ function drawMap() {
   const all = stats.items
     .filter((e) => e.exclusive[metric] > 0)
     .sort((a, b) => b.exclusive[metric] - a.exclusive[metric]);
-  const parts = all
-    .slice(0, 11)
-    .map((e, i) => ({
-      label: name(e.path),
-      bytes: e.exclusive[metric],
-      path: e.path,
-      color: [
-        "#116ab3",
-        "#087b76",
-        "#7052ae",
-        "#a15912",
-        "#9b4169",
-        "#365e87",
-        "#357148",
-        "#5760aa",
-        "#9b4e37",
-        "#447589",
-        "#815484",
-      ][i],
-    }));
+  const parts = all.slice(0, 11).map((e, i) => ({
+    label: name(e.path),
+    bytes: e.exclusive[metric],
+    path: e.path,
+    color: [
+      "#116ab3",
+      "#087b76",
+      "#7052ae",
+      "#a15912",
+      "#9b4169",
+      "#365e87",
+      "#357148",
+      "#5760aa",
+      "#9b4e37",
+      "#447589",
+      "#815484",
+    ][i],
+  }));
   if (stats.shared[metric])
     parts.push({
       label: "共享文件",

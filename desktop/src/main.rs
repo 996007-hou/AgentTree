@@ -1,10 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod resident;
 use agenttree::{Result, index, key, list};
 use serde_json::{Value, json};
 use std::sync::Mutex;
+use tauri::Manager;
 static PREVIEW: Mutex<Vec<agenttree::Entry>> = Mutex::new(Vec::new());
 static USAGE: std::sync::LazyLock<Mutex<agenttree::usage::Cache>> =
     std::sync::LazyLock::new(Default::default);
+static ALL: std::sync::LazyLock<Mutex<agenttree::usage::Cache>> =
+    std::sync::LazyLock::new(Default::default);
+static PENDING: Mutex<Option<Value>> = Mutex::new(None);
 use std::{
     collections::HashSet,
     env, fs,
@@ -51,7 +56,8 @@ fn items(dir: &Path) -> Result<Value> {
 fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
     let mut db = index()?;
     match action {
-        "usage" | "rescan" => {
+        "usage" | "rescan" | "background" => {
+            let global = path.is_empty() && tool.is_empty();
             let children = path.len() > 2;
             let paths = if children {
                 vec![checked(Path::new(path))?]
@@ -70,17 +76,33 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                     .map(|e| PathBuf::from(e.path))
                     .collect()
             };
-            let mut report = USAGE
+            let mut cache = (if global { &ALL } else { &USAGE })
                 .lock()
-                .map_err(|_| "请重启以恢复统计")?
+                .map_err(|_| "请重启以恢复统计")?;
+            let mut report = cache
                 .poll(&paths, children, action == "rescan")
                 .unwrap_or(Value::Null);
-            if path.is_empty() && tool.is_empty() && !report.is_null() {
+            if global && !report.is_null() {
                 report["history"] = agenttree::history::capture(
                     &mut db,
                     &report,
                     chrono::Utc::now().timestamp_millis(),
                 )?;
+                resident::sampled(&report);
+            }
+            if global {
+                let mut pending = PENDING.lock().unwrap();
+                if action == "background" {
+                    if !report.is_null() {
+                        *pending = Some(report);
+                    }
+                    return Ok(Value::Null);
+                }
+                if let Some(last) = pending.take()
+                    && report.is_null()
+                {
+                    report = last;
+                }
             }
             Ok(report)
         }
@@ -162,10 +184,32 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
 
 #[tauri::command]
 async fn explorer(
+    app: tauri::AppHandle,
     action: String,
     tool: String,
     path: String,
 ) -> std::result::Result<Value, String> {
+    match action.as_str() {
+        "preferences" | "savePreferences" => {
+            return resident::settings((action == "savePreferences").then_some(path.as_str()))
+                .map_err(|e| e.to_string());
+        }
+        "status" => return Ok(resident::status()),
+        "park" => {
+            let window = app.get_webview_window("main").ok_or("找不到主窗口")?;
+            resident::set_parked(true);
+            if let Err(e) = window.destroy() {
+                resident::set_parked(false);
+                return Err(e.to_string());
+            }
+            return Ok(Value::Null);
+        }
+        "quit" => {
+            app.exit(0);
+            return Ok(Value::Null);
+        }
+        _ => (),
+    }
     tauri::async_runtime::spawn_blocking(move || {
         run(&action, &tool, &path).map_err(|e| e.to_string())
     })
@@ -181,8 +225,31 @@ fn main() {
         }
         return;
     }
+    let mut context = tauri::generate_context!();
+    if args.get(1).is_some_and(|a| a == "--tray") {
+        resident::set_parked(true);
+        context.config_mut().app.windows[0].create = false;
+    }
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            resident::show(app)
+        }))
+        .setup(resident::install)
+        .on_window_event(|_, event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                resident::on_close()
+            }
+        })
         .invoke_handler(tauri::generate_handler![explorer])
-        .run(tauri::generate_context!())
-        .expect("AgentTree 启动失败");
+        .build(context)
+        .expect("AgentTree 启动失败")
+        .run(|_, event| {
+            if let tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } = event
+                && resident::parked()
+            {
+                api.prevent_exit()
+            }
+        });
 }

@@ -8,6 +8,7 @@ use std::{
 use url::Url;
 pub mod history;
 pub mod monitor;
+pub mod preferences;
 #[cfg(windows)]
 pub mod usage;
 

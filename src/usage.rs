@@ -1,4 +1,5 @@
 //! Windows metadata-only accounting. No file contents are read.
+mod batch;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -128,7 +129,15 @@ struct Group {
     logical: Largest,
 }
 impl Group {
+    fn record(&mut self, p: &Path, id: Identity, size: Size) {
+        self.files.insert(id, size);
+        self.disk.push(size.disk, id, p);
+        self.logical.push(size.logical, id, p);
+    }
     fn scan(root: &Path) -> Self {
+        Self::walk(root, true)
+    }
+    fn walk(root: &Path, batch_mode: bool) -> Self {
         let mut group = Self::default();
         let mut stack = vec![root.to_owned()];
         while let Some(p) = stack.pop() {
@@ -142,6 +151,24 @@ impl Group {
                 continue;
             }
             if meta.is_dir() {
+                if batch_mode && let Some(entries) = batch::entries(&p) {
+                    for e in entries {
+                        if e.attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                            group.skipped += 1;
+                            group.links += 1;
+                        } else if e.attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                            stack.push(e.path);
+                        } else if let Some((id, size)) = e.value {
+                            if group.files.get(&id).is_some_and(|old| *old != size) {
+                                return Self::walk(root, false);
+                            }
+                            group.record(&e.path, id, size);
+                        } else {
+                            group.skipped += 1
+                        }
+                    }
+                    continue;
+                }
                 let Ok(entries) = fs::read_dir(p) else {
                     group.skipped += 1;
                     continue;
@@ -153,9 +180,7 @@ impl Group {
                     }
                 }
             } else if let Some((id, size)) = measure(&p) {
-                group.files.insert(id, size);
-                group.disk.push(size.disk, id, &p);
-                group.logical.push(size.logical, id, &p);
+                group.record(&p, id, size);
             } else {
                 group.skipped += 1
             }
@@ -215,7 +240,7 @@ impl Cache {
         }
         let active: HashSet<_> = paths.iter().collect();
         let mut changed = force || active.len() != self.sources.len();
-        let mut resized = HashMap::new();
+
         self.sources.retain(|p, _| active.contains(p));
         for p in active {
             let mut watch = None;
@@ -237,39 +262,43 @@ impl Cache {
             // Arm before enumerating so changes during a long traversal trigger a follow-up.
             let watch = watch.or_else(|| Watch::new(p));
             let fresh = Snapshot::scan(p, children, watch);
-            // Windows may only notify the path used for a hard-link write.
-            // Carry updated identities into other cached roots before aggregating.
-            if !children
-                && !force
-                && let Some(old) = self.sources.get(p)
-            {
-                let before = &old.groups[0].1.files;
-                for (&id, &size) in &fresh.groups[0].1.files {
-                    if before.get(&id).is_some_and(|prev| *prev != size) {
-                        resized.insert(id, size);
-                    }
-                }
-            }
             self.sources.insert(p.clone(), fresh);
             changed = true;
         }
-        if !resized.is_empty() {
-            for source in self.sources.values_mut() {
-                for (id, size) in &resized {
-                    if source.groups[0]
-                        .1
-                        .files
-                        .get(id)
-                        .is_some_and(|old| old != size)
-                    {
-                        let (path, group) = &mut source.groups[0];
-                        *group = Group::scan(path);
-                        break;
+        if changed {
+            self.reconcile();
+        }
+        changed.then(|| self.report())
+    }
+
+    // A directory entry can lag behind a write through another hard link.
+    // When aliases disagree, remeasure the affected groups through file handles.
+    fn reconcile(&mut self) {
+        if self.sources.len() == 1 && !self.children {
+            return;
+        }
+        let mut seen = HashMap::new();
+        let mut conflicts = HashSet::new();
+        for source in self.sources.values() {
+            for (path, group) in &source.groups {
+                for (id, size) in &group.files {
+                    let (first, prev) = seen.entry(id).or_insert((path, size));
+                    if *prev != size {
+                        conflicts.insert((*first).clone());
+                        conflicts.insert(path.clone());
                     }
                 }
             }
         }
-        changed.then(|| self.report())
+        if !conflicts.is_empty() {
+            for source in self.sources.values_mut() {
+                for (path, group) in &mut source.groups {
+                    if conflicts.contains(path) {
+                        *group = Group::walk(path, false)
+                    }
+                }
+            }
+        }
     }
     fn report(&self) -> Value {
         let mut owners: HashMap<Identity, (Option<&PathBuf>, Size)> = HashMap::new();

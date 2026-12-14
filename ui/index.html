@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="analysis.css" />
     <script src="analysis.js" defer></script>
     <script src="app.js" defer></script>
+    <script src="settings.js" defer></script>
   </head>
   <body>
     <header>
@@ -33,10 +34,14 @@
       <button id="locate"><i>&#xE8DA;</i>定位原文件</button>
       <button id="remove"><i>&#xE738;</i>移除引用</button>
       <button id="theme" title="切换明暗主题"><i>&#xE708;</i></button>
+      <button id="settingsBtn" title="设置" aria-label="设置">
+        <i>&#xE713;</i>
+      </button>
     </section>
     <main>
       <nav aria-label="目录树"></nav>
       <article>
+        <button id="alert" hidden></button>
         <div id="notice" role="alert" hidden></div>
         <section id="analysis" hidden aria-label="空间分析"></section>
         <section id="usage" hidden aria-label="空间分布">
@@ -79,6 +84,77 @@
         <div id="actions">
           <button value="cancel">取消</button
           ><button id="ok" value="ok" class="primary">确定</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="settings" aria-labelledby="settingsTitle">
+      <form>
+        <h2 id="settingsTitle">设置</h2>
+        <div class="pref">
+          <div>
+            <strong>关闭窗口时收起到托盘</strong
+            ><small>释放窗口资源，继续记录已登记目录的占用。</small>
+          </div>
+          <input
+            type="checkbox"
+            role="switch"
+            id="tray"
+            aria-label="关闭窗口时收起到托盘"
+          />
+        </div>
+        <div class="pref">
+          <div>
+            <strong>登录 Windows 时启动</strong
+            ><small id="loginHint"
+              >在当前用户的系统托盘中启动，不打开窗口。</small
+            >
+          </div>
+          <input
+            type="checkbox"
+            role="switch"
+            id="startup"
+            aria-label="登录时启动"
+          />
+        </div>
+        <div class="pref">
+          <div>
+            <strong>后台检查间隔</strong
+            ><small>在托盘或浏览单个目录时检查全部目录。</small>
+          </div>
+          <select id="interval" aria-label="后台检查间隔">
+            <option value="10">10 秒</option>
+            <option value="30">30 秒</option>
+            <option value="60">1 分钟</option>
+            <option value="300">5 分钟</option>
+          </select>
+        </div>
+        <div class="pref">
+          <div>
+            <strong>每小时增长提醒</strong
+            ><small
+              >已记录的净增长达到阈值时显示橙色托盘标记与窗口提示。设为 0
+              关闭。</small
+            >
+          </div>
+          <div class="amount">
+            <input
+              type="number"
+              id="threshold"
+              min="0"
+              max="1048576"
+              step="1"
+              required
+              aria-label="增长阈值 MB"
+            />
+            MB
+          </div>
+        </div>
+        <p id="saveError" role="alert" hidden></p>
+        <div class="prefActions">
+          <button type="button" id="park">收起到托盘</button>
+          <button type="button" id="quit">完全退出</button>
+          <button type="button" id="cancelPrefs">取消</button>
+          <button class="primary" id="savePrefs">保存</button>
         </div>
       </form>
     </dialog>

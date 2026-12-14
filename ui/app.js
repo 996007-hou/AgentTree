@@ -268,7 +268,7 @@ function focusItem(item) {
   );
   if (i < 0) return;
   choose(i);
-  $rows.children[i].scrollIntoView({ block: "nearest" });
+  scrollToRow(i);
   $rows.focus();
 }
 function chart() {
@@ -425,32 +425,78 @@ function render() {
       sign *
         (["time", "usage"].includes(order)
           ? Number(av) - Number(bv)
-          : String(av).localeCompare(String(bv), "zh-CN", { numeric: true }))
+          : collator.compare(String(av), String(bv)))
     );
   });
-  $rows.innerHTML = shown
-    .map(
-      (e, i) =>
-        '<div class="row" role="option" data-index="' +
-        i +
-        '"><span>' +
-        (e.dir ? folder : glyph("E8A5")) +
-        "<em>" +
-        esc(e.name) +
-        "</em></span><span>" +
-        date(e.time) +
-        "</span><span>" +
-        esc(dir ? e.type : e.drive) +
-        "</span>" +
-        (dir
-          ? ""
-          : "<span><em>" +
-            esc(e.available ? e.tools.join(" · ") : "目录不可用") +
-            "</em></span>") +
-        meter(e) +
-        "</div>",
-    )
-    .join("");
+  paintRows();
+  updateEmpty(dir, q);
+}
+const collator = new Intl.Collator("zh-CN", { numeric: true });
+const rowHeight = 39;
+let lastStart = -1;
+function paintRows(scroll = false) {
+  const dir = isDir(),
+    windowed = shown.length > 160;
+  const start = windowed
+    ? Math.max(0, Math.floor($rows.scrollTop / rowHeight) - 12)
+    : 0;
+  if (scroll && start === lastStart) return;
+  lastStart = start;
+  const end = windowed
+    ? Math.min(
+        shown.length,
+        start + Math.ceil($rows.clientHeight / rowHeight) + 30,
+      )
+    : shown.length;
+  const spacer = (n) =>
+    n
+      ? '<div aria-hidden="true" style="height:' + n * rowHeight + 'px"></div>'
+      : "";
+  $rows.innerHTML =
+    spacer(start) +
+    shown
+      .slice(start, end)
+      .map(
+        (e, i) =>
+          '<div class="row" role="option" data-index="' +
+          (start + i) +
+          '"><span>' +
+          (e.dir ? folder : glyph("E8A5")) +
+          "<em>" +
+          esc(e.name) +
+          "</em></span><span>" +
+          date(e.time) +
+          "</span><span>" +
+          esc(dir ? e.type : e.drive) +
+          "</span>" +
+          (dir
+            ? ""
+            : "<span><em>" +
+              esc(e.available ? e.tools.join(" · ") : "目录不可用") +
+              "</em></span>") +
+          meter(e) +
+          "</div>",
+      )
+      .join("") +
+    spacer(shown.length - end);
+  if (selected)
+    rowAt(shown.indexOf(selected))?.setAttribute("aria-selected", "true");
+}
+const rowAt = (i) => $rows.querySelector('[data-index="' + i + '"]');
+function scrollToRow(i) {
+  if (!rowAt(i)) {
+    $rows.scrollTop = i * rowHeight;
+    paintRows();
+  }
+  rowAt(i)?.scrollIntoView({ block: "nearest" });
+}
+$rows.onscroll = () => {
+  if (shown.length > 160) paintRows(true);
+};
+new ResizeObserver(() => {
+  if (shown.length > 160 && !here().analysis) paintRows();
+}).observe($rows);
+function updateEmpty(dir, q) {
   $("#count").textContent = shown.length + (dir ? " 个项目" : " 个目录");
   const empty = $("#empty");
   empty.hidden = !!shown.length;
@@ -495,7 +541,7 @@ function choose(i) {
     .querySelector("[aria-selected=true]")
     ?.setAttribute("aria-selected", "false");
   selected = shown[i];
-  $rows.children[i]?.setAttribute("aria-selected", "true");
+  rowAt(i)?.setAttribute("aria-selected", "true");
   $("#detail").textContent =
     selected?.path || here().dirs.at(-1) || "选中项目查看完整路径";
   $("#detail").title = $("#detail").textContent;
@@ -527,10 +573,13 @@ $rows.onkeydown = (e) => {
       ),
     );
     choose(i);
-    $rows.children[i]?.scrollIntoView({ block: "nearest" });
+    scrollToRow(i);
   }
 };
-search.oninput = render;
+search.oninput = () => {
+  $rows.scrollTop = 0;
+  render();
+};
 $("#back").onclick = () => go(null, -1);
 $("#forward").onclick = () => go(null, 1);
 $("#up").onclick = parent;
@@ -559,7 +608,7 @@ $("#theme").onclick = () => {
   localStorage.theme = dark ? "dark" : "light";
 };
 document.onkeydown = (e) => {
-  if (dlg.open) return;
+  if (dlg.open || $("#settings").open) return;
   const action = e.altKey
     ? { ArrowLeft: "back", ArrowRight: "forward", ArrowUp: "up" }[e.key]
     : e.key === "F5"

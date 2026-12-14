@@ -22,6 +22,22 @@ fn changed(c: &mut Cache, p: &[PathBuf], children: bool) -> serde_json::Value {
 }
 
 #[test]
+fn batched_metadata_matches_file_handles_across_multiple_buffers() {
+    let d = tempdir().unwrap();
+    let paths = [d.path().to_owned()];
+    for n in 0..1100 {
+        fs::write(d.path().join(format!("资料-{n:04}.txt")), vec![1; n % 17]).unwrap();
+    }
+    fs::write(d.path().join("large.bin"), vec![1; 131073]).unwrap();
+    let mut cache = Cache::default();
+    let batch = changed(&mut cache, &paths, false);
+    let direct = changed(&mut cache, &paths, true);
+    assert_eq!(batch["count"], 1101);
+    assert_eq!(batch["total"], direct["total"]);
+    assert_eq!(batch["skipped"], 0);
+}
+
+#[test]
 fn overlapping_roots_and_hardlinks() {
     let d = tempdir().unwrap();
     let root = d.path();
