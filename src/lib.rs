@@ -6,6 +6,8 @@ use std::{
     time::Duration,
 };
 use url::Url;
+#[cfg(windows)]
+pub mod disks;
 pub mod history;
 pub mod monitor;
 pub mod preferences;

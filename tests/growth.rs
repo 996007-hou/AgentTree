@@ -17,6 +17,8 @@ fn session_deltas_count_each_identity_once_and_keep_the_original_baseline() {
     fs::write(&gone, vec![3; 4096]).unwrap();
     let mut c = Cache::tracking();
     let first = c.poll(&paths, false, true).unwrap();
+    let letter = paths[0].to_string_lossy()[..2].to_ascii_uppercase();
+    assert_eq!(first["byDrive"][letter], first["total"]["disk"]);
     assert_eq!(first["growth"]["added"]["logical"], 0);
     fs::write(&a, vec![3; 32768]).unwrap();
     fs::remove_file(&gone).unwrap();

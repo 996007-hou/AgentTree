@@ -11,6 +11,8 @@ static USAGE: std::sync::LazyLock<Mutex<agenttree::usage::Cache>> =
 static ALL: std::sync::LazyLock<Mutex<agenttree::usage::Cache>> =
     std::sync::LazyLock::new(|| Mutex::new(agenttree::usage::Cache::tracking()));
 static PENDING: Mutex<Option<Value>> = Mutex::new(None);
+static DISKS: std::sync::LazyLock<Mutex<agenttree::disks::Sampler>> =
+    std::sync::LazyLock::new(Default::default);
 use std::{
     collections::HashSet,
     env, fs,
@@ -57,6 +59,10 @@ fn items(dir: &Path) -> Result<Value> {
 fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
     let mut db = index()?;
     match action {
+        "disks" => DISKS
+            .lock()
+            .map_err(|_| "无法读取磁盘状态")?
+            .sample(&mut db, false),
         "usage" | "rescan" | "background" => {
             let global = path.is_empty() && tool.is_empty();
             let children = path.len() > 2;
@@ -92,6 +98,15 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                 resident::sampled(&report);
             }
             if global {
+                if let Ok(mut disks) = DISKS.lock() {
+                    if !report.is_null() {
+                        disks.update(&report);
+                    }
+                    if action != "usage" || !report.is_null() {
+                        // A drive counter failure must not block directory browsing.
+                        let _ = disks.sample(&mut db, action == "rescan");
+                    }
+                }
                 let mut pending = PENDING.lock().unwrap();
                 if action == "background" {
                     if !report.is_null() {

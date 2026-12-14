@@ -330,15 +330,24 @@ impl Cache {
         }
         let mut owners: HashMap<Identity, (Option<&PathBuf>, Size)> = HashMap::new();
         let mut rows = HashMap::new();
+        let mut by_drive = HashMap::<String, u64>::new();
         let mut skipped = 0;
         let mut unwatched = 0;
         let mut links = 0;
         let (mut disk, mut logical) = (Largest::default(), Largest::default());
-        for source in self.sources.values() {
+        let mut ordered = self.sources.iter().collect::<Vec<_>>();
+        ordered.sort_unstable_by_key(|(path, _)| *path);
+        for (_, source) in ordered {
             skipped += source.skipped;
             unwatched += usize::from(source.watch.is_none());
             for (path, group) in &source.groups {
                 let mut sum = Size::default();
+                let drive = path
+                    .to_string_lossy()
+                    .get(..2)
+                    .unwrap_or_default()
+                    .to_ascii_uppercase();
+                let drive_bytes = by_drive.entry(drive).or_default();
                 skipped += group.skipped;
                 links += group.links;
                 for (target, source) in [(&mut disk, &group.disk), (&mut logical, &group.logical)] {
@@ -351,7 +360,10 @@ impl Cache {
                     owners
                         .entry(id)
                         .and_modify(|o| o.0 = None)
-                        .or_insert((Some(path), size));
+                        .or_insert_with(|| {
+                            *drive_bytes += size.disk;
+                            (Some(path), size)
+                        });
                 }
                 rows.insert(path, (sum, Size::default(), group.skipped));
             }
@@ -384,7 +396,7 @@ impl Cache {
                 .get_or_insert_with(|| Baseline::new(&owners, total));
             growth = base.compare(&self.sources, &owners, total);
         }
-        json!({"growth":growth,"total":total.value(),"shared":shared.value(),"count":owners.len(),"skipped":skipped,"items":items,"unwatched":unwatched,
+        json!({"byDrive":by_drive,"growth":growth,"total":total.value(),"shared":shared.value(),"count":owners.len(),"skipped":skipped,"items":items,"unwatched":unwatched,
             "incomplete":skipped>links,"largest":{"disk":top(disk),"logical":top(logical)}})
     }
 }

@@ -56,13 +56,19 @@ function tree() {
       new Set(links.map((l) => l.path.toLowerCase())).size +
       "</small>",
     () => go(home),
-    !v.tool && !v.analysis ? "on" : "",
+    !v.tool && !v.analysis && !v.drive ? "on" : "",
   );
+  button(
+    nav,
+    glyph("EDA2") + "磁盘总览",
+    () => go({ ...home, analysis: "drives" }),
+    v.analysis === "drives" ? "on" : "",
+  ).id = "drives";
   button(
     nav,
     glyph("E9D2") + "空间分析",
     () => go({ ...home, analysis: true }),
-    v.analysis ? "on" : "",
+    v.analysis === true ? "on" : "",
   ).id = "analyze";
   nav.append(document.createElement("hr"));
   tools.forEach((t, i) => {
@@ -116,7 +122,7 @@ function crumbs() {
     button(bar, esc(text), () => go(dest));
   };
   add("全部工作目录", home);
-  if (v.analysis) add("空间分析", v);
+  if (v.analysis) add(v.analysis === "drives" ? "磁盘总览" : "空间分析", v);
   if (v.tool) add(v.tool, { ...home, tool: v.tool });
   if (v.drive) add(v.drive + " 盘", { ...v, dirs: [] });
   v.dirs.forEach((p, i) =>
@@ -125,7 +131,7 @@ function crumbs() {
   bar.scrollLeft = bar.scrollWidth;
   $("#back").disabled = !cursor;
   $("#forward").disabled = cursor === stack.length - 1;
-  $("#up").disabled = !v.tool && !isDir() && !v.analysis;
+  $("#up").disabled = !v.tool && !isDir() && !v.analysis && !v.drive;
 }
 function go(dest, offset = 0) {
   if (offset) cursor += offset;
@@ -143,7 +149,8 @@ function go(dest, offset = 0) {
 function parent() {
   const v = here();
   if (isDir()) go({ ...v, dirs: v.dirs.slice(0, -1) });
-  else if (v.drive) go({ ...v, drive: "" });
+  else if (v.drive)
+    go(v.tool ? { ...v, drive: "" } : { ...home, analysis: "drives" });
   else go(home);
 }
 async function load(poll = false) {
@@ -152,6 +159,7 @@ async function load(poll = false) {
   const id = ++seq;
   if (!poll) {
     stats = null;
+    diskReport = null;
     measured.clear();
     notice();
     files = [];
@@ -169,8 +177,16 @@ async function load(poll = false) {
     if (poll && !update && isDir()) return;
     const data = await api("list");
     if (id !== seq) return;
-    if (poll && !update && JSON.stringify(data) === JSON.stringify(links))
+    if (poll && !update && JSON.stringify(data) === JSON.stringify(links)) {
+      if (view.analysis === "drives") {
+        const d = await api("disks");
+        if (id === seq && d.at !== diskReport?.at) {
+          diskReport = d;
+          render();
+        }
+      }
       return;
+    }
     links = data;
     if (isDir()) {
       const result = await api("browse", "", here().dirs.at(-1));
@@ -184,6 +200,11 @@ async function load(poll = false) {
     }
     const report = update || (await api("rescan", view.tool, scope));
     if (id !== seq) return;
+    if (view.analysis === "drives") {
+      const d = await api("disks");
+      if (id !== seq) return;
+      diskReport = d;
+    }
     stats = report;
     measured = new Map(
       report.items.map((item) => [item.path.toLowerCase(), item]),
@@ -370,7 +391,12 @@ function render() {
   const analysis = !!here().analysis;
   $("#analysis").hidden = !analysis;
   $("article").classList.toggle("analyzing", analysis);
-    search.placeholder = analysis ? "筛选目录和文件排行" : "搜索当前列表";
+  search.placeholder =
+    here().analysis === "drives"
+      ? "筛选盘符"
+      : analysis
+        ? "筛选目录和文件排行"
+        : "搜索当前列表";
   if (analysis) {
     selected = null;
     $("#gitBtn").disabled =
@@ -381,7 +407,8 @@ function render() {
     $("#count").textContent = roots().length + " 个目录";
     $("#detail").textContent = "仅统计已登记的工作目录";
     $("#detail").title = "";
-    renderAnalysis();
+    if (here().analysis === "drives") renderDisks();
+    else renderAnalysis();
     return;
   }
   chart();
