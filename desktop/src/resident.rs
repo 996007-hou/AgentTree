@@ -96,7 +96,7 @@ pub fn settings(change: Option<&str>) -> Result<Value> {
         SINCE.store(since, SeqCst);
     }
     Ok(
-        json!({"automatic":SINCE.load(SeqCst)>0,"tray":prefs.tray,"threshold":prefs.threshold_mb,"interval":prefs.interval,"startup":autostart(None).unwrap_or(false),"canStart":initial.is_ok()}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"automatic":SINCE.load(SeqCst)>0,"tray":prefs.tray,"threshold":prefs.threshold_mb,"interval":prefs.interval,"startup":autostart(None).unwrap_or(false),"canStart":initial.is_ok()}),
     )
 }
 

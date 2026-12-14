@@ -149,7 +149,7 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             preview.clear();
             Ok(Value::Null)
         }
-        "preview" => {
+        "preview" | "diagnose" => {
             let home = env::var_os("USERPROFILE").ok_or("无法定位用户目录")?;
             let files = agenttree::sources(
                 Path::new(&home),
@@ -157,6 +157,9 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                     .filter(|v| !v.is_empty())
                     .map(Into::into),
             );
+            if action == "diagnose" {
+                return Ok(agenttree::diagnose(&files));
+            }
             let mut errors = vec![];
             let mut seen = HashSet::new();
             for row in db

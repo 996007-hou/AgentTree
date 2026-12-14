@@ -4,11 +4,15 @@
 
 AgentTree 是一款计划开源的 Windows AI 工作目录查看器。首批计划支持 Codex、Antigravity 和 WorkBuddy。
 
-当前为 **v0.8 Windows 桌面预览版**。支持工作目录浏览、可选自动登记、历史导入、文件变更监听、磁盘总览、文件增长排行、空间分析、托盘运行和只读 Git 视图。详见 [开发计划与验收标准](ROADMAP.md)。
+当前为 **v0.9 Windows 桌面预览版**。支持工具检测、工作目录浏览、可选自动登记、历史导入、文件变更监听、磁盘总览、文件增长排行、空间分析、托盘运行和只读 Git 视图。详见 [开发计划与验收标准](ROADMAP.md)。
 
 ## Windows 快速开始
 
-准备 Rust 稳定工具链、Visual Studio C++ 构建工具和 WebView2 运行时，在仓库根目录打开 PowerShell。
+**安装版**　在 Windows x64 上运行 `AgentTree-0.9.0-x64-setup.exe`。程序安装到当前用户的 `%LOCALAPPDATA%\Programs\AgentTree`，可从开始菜单启动。需要已安装 WebView2 运行时。当前预览包未签名。
+
+**升级和卸载**　先从托盘完全退出。升级时运行新版安装程序。要卸载，请在 Windows「设置 → 应用 → 安装的应用」中选择 AgentTree。工作目录和本地索引都会保留。
+
+**本地构建**　准备 Rust 稳定工具链、Visual Studio C++ 构建工具和 WebView2 运行时，在仓库根目录打开 PowerShell。
 
 ```powershell
 cargo build --release --locked --manifest-path desktop/Cargo.toml
@@ -20,6 +24,23 @@ cargo build --release --locked --manifest-path desktop/Cargo.toml
 在「全部工作目录」按路径合并查看，左侧按工具和盘符筛选。单击查看路径，双击进入目录或确认打开文件。Ctrl+F 搜索当前列表，Alt+左右键导航，Alt+上键返回上级，F5 强制复查。「最近会话」显示登记时间或导入的会话更新时间，文件写入不会改变这个时间。
 
 ![首次使用引导](docs/welcome.png)
+
+## 工具检测与帮助
+
+点击齿轮，选择「工具检测 → 开始检测」。程序以只读方式检查当前用户的会话数据库，在内存中去重并显示统计数字。不会导入关联、修改 AI 配置或展示会话路径。按 F1 打开中文帮助。
+
+![使用模拟会话库的工具检测示例](docs/checks.png)
+
+| 检测结果 | 建议 |
+| --- | --- |
+| 可识别 | 已找到带时间的本地目录，可尝试自动登记。工具实际写入记录的时机会影响显示速度。 |
+| 未找到会话库 | 先在工具中打开本地项目并开始会话，再检查数据位置。 |
+| 无法读取或部分可读 | 稍后重试。数据库可能暂时被占用，也可能是版本变化。 |
+| 暂无有效记录 | 可以手动添加，或用「让 AI 登记」。 |
+
+## 构建安装包
+
+在 Windows x64 MSVC 环境中准备 NSIS 3.11，将 `makensis.exe` 所在目录加入 PATH，或通过 `-MakeNsis` 指定其路径。运行 [打包脚本](desktop/installer/package.ps1) 生成安装包及 SHA-256 校验文件，输出在 `desktop/target/release/bundle`。另有 [隔离安装测试](desktop/installer/smoke.ps1)，跳过开始菜单及注册表写入。
 
 ## 自动登记
 

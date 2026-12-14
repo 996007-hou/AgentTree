@@ -5,6 +5,31 @@ use tempfile::tempdir;
 use url::Url;
 
 #[test]
+fn diagnostics_isolate_bad_databases_and_missing_timestamps() -> Result<()> {
+    let home = tempdir()?;
+    let invalid = home.path().join("wrong.db");
+    fs::write(&invalid, "corrupt")?;
+    let valid = home.path().join("data.db");
+    let c = Connection::open(&valid)?;
+    c.execute_batch("CREATE TABLE threads(cwd,updated_at)")?;
+    c.execute(
+        "INSERT INTO threads VALUES(?,NULL)",
+        [home.path().to_str().unwrap()],
+    )?;
+    let report = diagnose(&[("Codex", invalid), ("Codex", valid)]);
+    assert_eq!(report[0]["sources"], 2);
+    assert_eq!(report[0]["failed"], 1);
+    assert_eq!(report[0]["dirs"], 1);
+    assert_eq!(report[0]["timed"], 0);
+    assert!(
+        !report
+            .to_string()
+            .contains(home.path().file_name().unwrap().to_str().unwrap())
+    );
+    Ok(())
+}
+
+#[test]
 fn codex_discovers_both_roots_and_latest_session() -> Result<()> {
     let home = tempdir()?;
     let custom = home.path().join("custom");
@@ -20,6 +45,12 @@ fn codex_discovers_both_roots_and_latest_session() -> Result<()> {
     }
     let files = sources(home.path(), Some(custom));
     assert_eq!(files.len(), 2);
+    let status = diagnose(&files);
+    assert_eq!(status[0]["sources"], 2);
+    assert_eq!(status[0]["dirs"], 1);
+    assert_eq!(status[0]["timed"], 1);
+    assert_eq!(status[1]["sources"], 0);
+    assert!(!status.to_string().contains("custom"));
     let mut index = Connection::open_in_memory()?;
     init(&index)?;
     for (tool, path) in files {

@@ -140,6 +140,33 @@ fn uri_path(s: &str) -> Option<String> {
     local_path(u.to_file_path().ok()?.to_str()?)
 }
 
+/// Aggregate only. Never write or expose the user's session paths to the diagnostics UI.
+pub fn diagnose(files: &[(&str, PathBuf)]) -> serde_json::Value {
+    let mut results = Vec::new();
+    for tool in TOOLS {
+        let mut dirs = BTreeSet::new();
+        let mut timed = BTreeSet::new();
+        let mut sources = 0;
+        let mut failed = 0;
+        for (_, file) in files.iter().filter(|(t, _)| *t == tool) {
+            sources += 1;
+            let Ok(entries) = read(tool, file) else {
+                failed += 1;
+                continue;
+            };
+            for e in entries {
+                let path = key(&e.path);
+                if e.time.is_some_and(|t| t > 0) && Path::new(&e.path).parent().is_some() {
+                    timed.insert(path.clone());
+                }
+                dirs.insert(path);
+            }
+        }
+        results.push(serde_json::json!({"tool":tool,"sources":sources,"failed":failed,"dirs":dirs.len(),"timed":timed.len()}));
+    }
+    results.into()
+}
+
 pub fn read(tool: &str, path: &Path) -> Result<Vec<Entry>> {
     query(tool, &open_source(path)?)
 }

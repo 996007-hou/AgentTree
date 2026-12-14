@@ -96,80 +96,152 @@
     </dialog>
     <dialog id="settings" aria-labelledby="settingsTitle">
       <form>
-        <h2 id="settingsTitle">设置</h2>
-        <div class="pref">
-          <div>
-            <strong>自动登记 AI 工作目录</strong
-            ><small
-              >从开启时起，按 Codex、Antigravity 和 WorkBuddy
-              的本地会话时间登记活跃目录。已移除的关联保持隐藏。</small
-            ><small id="discoveryError"></small>
-          </div>
-          <input
-            type="checkbox"
-            role="switch"
-            id="automatic"
-            aria-label="自动登记 AI 工作目录"
-          />
+        <div class="settingsHeading">
+          <img src="brand.svg" width="42" alt="" />
+          <h2 id="settingsTitle">设置与帮助</h2>
+          <small id="buildVersion"></small>
         </div>
-        <div class="pref">
-          <div>
-            <strong>关闭窗口时收起到托盘</strong
-            ><small>释放窗口资源，继续记录已登记目录的占用。</small>
-          </div>
-          <input
-            type="checkbox"
-            role="switch"
-            id="tray"
-            aria-label="关闭窗口时收起到托盘"
-          />
+        <div id="settingsTabs" class="metrics">
+          <button type="button" data-panel="general">常规设置</button>
+          <button type="button" data-panel="sources">工具检测</button>
+          <button type="button" data-panel="help">使用帮助</button>
         </div>
-        <div class="pref">
-          <div>
-            <strong>登录 Windows 时启动</strong
-            ><small id="loginHint"
-              >在当前用户的系统托盘中启动，不打开窗口。</small
-            >
-          </div>
-          <input
-            type="checkbox"
-            role="switch"
-            id="startup"
-            aria-label="登录时启动"
-          />
-        </div>
-        <div class="pref">
-          <div>
-            <strong>后台检查间隔</strong
-            ><small>在托盘或浏览单个目录时检查全部目录。</small>
-          </div>
-          <select id="interval" aria-label="后台检查间隔">
-            <option value="10">10 秒</option>
-            <option value="30">30 秒</option>
-            <option value="60">1 分钟</option>
-            <option value="300">5 分钟</option>
-          </select>
-        </div>
-        <div class="pref">
-          <div>
-            <strong>每小时增长提醒</strong
-            ><small
-              >已记录的净增长达到阈值时显示橙色托盘标记与窗口提示。设为 0
-              关闭。</small
-            >
-          </div>
-          <div class="amount">
-            <input
-              type="number"
-              id="threshold"
-              min="0"
-              max="1048576"
-              step="1"
-              required
-              aria-label="增长阈值 MB"
-            />
-            MB
-          </div>
+        <div id="settingsBody">
+          <section id="general">
+            <div class="pref">
+              <div>
+                <strong>自动登记 AI 工作目录</strong
+                ><small
+                  >从开启时起，按 Codex、Antigravity 和 WorkBuddy
+                  的本地会话时间登记活跃目录。已移除的关联保持隐藏。</small
+                ><small id="discoveryError"></small>
+              </div>
+              <input
+                type="checkbox"
+                role="switch"
+                id="automatic"
+                aria-label="自动登记 AI 工作目录"
+              />
+            </div>
+            <div class="pref">
+              <div>
+                <strong>关闭窗口时收起到托盘</strong
+                ><small>释放窗口资源，继续记录已登记目录的占用。</small>
+              </div>
+              <input
+                type="checkbox"
+                role="switch"
+                id="tray"
+                aria-label="关闭窗口时收起到托盘"
+              />
+            </div>
+            <div class="pref">
+              <div>
+                <strong>登录 Windows 时启动</strong
+                ><small id="loginHint"
+                  >在当前用户的系统托盘中启动，不打开窗口。</small
+                >
+              </div>
+              <input
+                type="checkbox"
+                role="switch"
+                id="startup"
+                aria-label="登录时启动"
+              />
+            </div>
+            <div class="pref">
+              <div>
+                <strong>后台检查间隔</strong
+                ><small>在托盘或浏览单个目录时检查全部目录。</small>
+              </div>
+              <select id="interval" aria-label="后台检查间隔">
+                <option value="10">10 秒</option>
+                <option value="30">30 秒</option>
+                <option value="60">1 分钟</option>
+                <option value="300">5 分钟</option>
+              </select>
+            </div>
+            <div class="pref">
+              <div>
+                <strong>每小时增长提醒</strong
+                ><small
+                  >已记录的净增长达到阈值时显示橙色托盘标记与窗口提示。设为 0
+                  关闭。</small
+                >
+              </div>
+              <div class="amount">
+                <input
+                  type="number"
+                  id="threshold"
+                  min="0"
+                  max="1048576"
+                  step="1"
+                  required
+                  aria-label="增长阈值 MB"
+                />
+                MB
+              </div>
+            </div>
+          </section>
+          <section id="sources" hidden>
+            <h3>本地会话库</h3>
+            <p>
+              检查三款工具能否提供工作目录和更新时间。只读取会话元数据，结果仅显示数量，不导入历史，也不更改
+              AI 配置。
+            </p>
+            <button class="primary" id="diagnose" type="button">
+              开始检测
+            </button>
+            <div id="checks" aria-live="polite"></div>
+            <p>
+              检测成功后，可在「常规设置」开启自动登记。若没有识别到会话，仍可手动添加目录或让
+              AI 登记。
+            </p>
+          </section>
+          <section id="help" hidden>
+            <details open>
+              <summary>第一次使用，怎样加入工作目录？</summary>
+              <p>
+                在工具栏点「让 AI 登记」，选好工具，把命令交给 AI
+                在项目目录执行。也可点「添加目录」手动选择，或用「导入历史」预览已有记录。
+              </p>
+            </details>
+            <details>
+              <summary>自动登记什么时候生效？</summary>
+              <p>
+                在常规设置开启后保存。运行期间每隔约 5
+                秒检查本地会话，等工具写入更新时间后才会出现目录。旧会话可通过导入历史补录。
+              </p>
+            </details>
+            <details>
+              <summary>磁盘空间突然减少，先看哪里？</summary>
+              <p>
+                在「磁盘总览」对比可用空间和已登记目录的变化。再到「空间分析」查看文件增长排行，点击文件定位原件。退出程序或登记范围改变后，文件增量重新起算。
+              </p>
+            </details>
+            <details>
+              <summary>移除引用会删除文件吗？</summary>
+              <p>
+                只解除选定工具的关联，原文件留在原处。自动登记不会恢复已移除的关联。需要恢复时，用「添加目录」重新选择同一工具和目录。
+              </p>
+            </details>
+            <details>
+              <summary>Git 里的红绿色是什么意思？</summary>
+              <p>
+                选中项目根目录后点击
+                Git。绿色为新增行，红色为删除行。「已暂存」表示已选入下一次提交。查看需要安装
+                Git for Windows。
+              </p>
+            </details>
+            <details>
+              <summary>本地数据与卸载</summary>
+              <p>
+                默认索引位于
+                %LOCALAPPDATA%\AgentTree。卸载前请完全退出程序。卸载保留索引、设置和工作目录，重装后可继续使用。
+              </p>
+            </details>
+            <p>F1 打开帮助　·　Ctrl+F 搜索　·　F5 刷新　·　Alt+↑ 返回上级</p>
+          </section>
         </div>
         <p id="saveError" role="alert" hidden></p>
         <div class="prefActions">

@@ -154,7 +154,71 @@ b {
   margin-left: auto;
 }
 #settings {
-  width: 540px;
+  width: 610px;
+  padding: 18px 24px;
+}
+#settings form {
+  display: flex;
+  flex-direction: column;
+  height: min(580px, calc(88vh - 44px));
+}
+.settingsHeading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.settingsHeading h2 {
+  margin: 0;
+}
+.settingsHeading small {
+  margin-left: auto;
+  color: var(--sub);
+}
+#settingsTabs {
+  margin: 0;
+  flex: none;
+}
+#settingsTabs button {
+  flex: 1;
+  font-size: 14px;
+  padding: 6px;
+}
+#settingsBody {
+  overflow: auto;
+  flex: 1;
+  padding-right: 8px;
+}
+#settings .pref {
+  padding: 12px 0;
+}
+#settingsBody p {
+  white-space: normal;
+  margin: 9px 0;
+  line-height: 1.75;
+  color: var(--sub);
+  font-size: 13px;
+}
+#sources h3 {
+  margin: 14px 0 6px;
+}
+#settingsBody #checks .pref {
+  padding: 10px 0;
+}
+#settingsBody details {
+  border-bottom: 1px solid var(--line);
+  padding: 13px 0;
+}
+#settingsBody summary {
+  font-weight: 500;
+  cursor: pointer;
+}
+#checks {
+  margin-top: 12px;
+}
+#checks span {
+  color: var(--accent);
+  white-space: nowrap;
 }
 .pref,
 .prefActions,
@@ -235,7 +299,9 @@ b {
 #alert::before,
 #saveError::before {
   content: "\e7ba";
-  font: 16px "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  font:
+    16px "Segoe Fluent Icons",
+    "Segoe MDL2 Assets";
   color: #bc5a00;
   margin-right: 6px;
 }
