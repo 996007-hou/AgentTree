@@ -54,7 +54,19 @@ impl Reader {
 }
 
 impl Monitor {
+    pub fn failure(&self) -> Option<String> {
+        self.failures.values().next().cloned()
+    }
     pub fn poll(&mut self, index: &mut Connection, files: &[Source]) -> Result<Report> {
+        self.poll_since(index, files, None)
+    }
+
+    pub fn poll_since(
+        &mut self,
+        index: &mut Connection,
+        files: &[Source],
+        since: Option<i64>,
+    ) -> Result<Report> {
         let mut report = Report::default();
         self.readers.retain(|k, _| files.contains(k));
         self.failures.retain(|k, _| files.contains(k));
@@ -73,7 +85,13 @@ impl Monitor {
             });
             match result {
                 Ok((reader, changes)) => {
-                    if let Some(entries) = changes {
+                    if let Some(mut entries) = changes {
+                        if let Some(start) = since {
+                            entries.retain(|e| {
+                                e.time.is_some_and(|t| t >= start)
+                                    && Path::new(&e.path).parent().is_some()
+                            });
+                        }
                         import(index, &entries)?;
                         report.scanned += 1;
                     }

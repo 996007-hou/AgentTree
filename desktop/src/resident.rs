@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{
     sync::{
         LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicI64, Ordering::SeqCst},
     },
     thread,
     time::{Duration, Instant},
@@ -27,6 +27,8 @@ static ALERT: Mutex<Option<u64>> = Mutex::new(None);
 static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 static ERROR: Mutex<Option<String>> = Mutex::new(None);
 static OPENING: AtomicBool = AtomicBool::new(false);
+static SINCE: AtomicI64 = AtomicI64::new(0);
+static DISCOVERY_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 fn autostart(change: Option<bool>) -> Result<bool> {
@@ -71,6 +73,12 @@ pub fn settings(change: Option<&str>) -> Result<Value> {
         let mut db = index()?;
         let tx = db.transaction()?;
         next.save(&tx)?;
+        let since = match (input["automatic"].as_bool(), SINCE.load(SeqCst)) {
+            (Some(false), _) => 0,
+            (Some(true), 0) => chrono::Utc::now().timestamp_millis(),
+            (_, prior) => prior,
+        };
+        tx.execute("UPDATE discovery SET since=? WHERE id=1", [since])?;
         if toggle {
             autostart(Some(desired))?;
         }
@@ -85,14 +93,55 @@ pub fn settings(change: Option<&str>) -> Result<Value> {
             *LAST.lock().unwrap() = None;
         }
         *prefs = next;
+        SINCE.store(since, SeqCst);
     }
     Ok(
-        json!({"tray":prefs.tray,"threshold":prefs.threshold_mb,"interval":prefs.interval,"startup":autostart(None).unwrap_or(false),"canStart":initial.is_ok()}),
+        json!({"automatic":SINCE.load(SeqCst)>0,"tray":prefs.tray,"threshold":prefs.threshold_mb,"interval":prefs.interval,"startup":autostart(None).unwrap_or(false),"canStart":initial.is_ok()}),
     )
 }
 
 pub fn status() -> Value {
-    json!({"bytes":*ALERT.lock().unwrap(),"error":ERROR.lock().unwrap().clone()})
+    json!({"bytes":*ALERT.lock().unwrap(),"error":ERROR.lock().unwrap().clone(),"discovery":DISCOVERY_ERROR.lock().unwrap().clone(),"automatic":SINCE.load(SeqCst)>0})
+}
+
+fn discover() {
+    let mut monitor = agenttree::monitor::Monitor::default();
+    let mut prior = 0;
+    loop {
+        let since = SINCE.load(SeqCst);
+        if prior != since {
+            monitor = Default::default();
+            prior = since;
+            *DISCOVERY_ERROR.lock().unwrap() = None;
+        }
+        if since > 0 {
+            let result = (|| -> Result<_> {
+                let home = std::env::var_os("USERPROFILE").ok_or("找不到用户目录")?;
+                let files = agenttree::sources(
+                    std::path::Path::new(&home),
+                    std::env::var_os("CODEX_HOME")
+                        .filter(|v| !v.is_empty())
+                        .map(Into::into),
+                );
+                let mut db = index()?;
+                let report = monitor.poll_since(&mut db, &files, Some(since))?;
+                if report.scanned > 0 {
+                    *LAST.lock().unwrap() = None;
+                }
+                Ok(report)
+            })();
+            match result {
+                Ok(_) => *DISCOVERY_ERROR.lock().unwrap() = monitor.failure(),
+                Err(e) => *DISCOVERY_ERROR.lock().unwrap() = Some(e.to_string()),
+            }
+        }
+        for _ in 0..5 {
+            thread::sleep(Duration::from_secs(1));
+            if SINCE.load(SeqCst) != since {
+                break;
+            }
+        }
+    }
 }
 
 pub fn sampled(report: &Value) {
@@ -174,7 +223,16 @@ pub fn on_close() {
 }
 
 pub fn install(app: &mut tauri::App) -> Result<()> {
-    *PREFS.lock().unwrap() = Preferences::load(&index()?)?;
+    let db = index()?;
+    *PREFS.lock().unwrap() = Preferences::load(&db)?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS discovery(id INTEGER PRIMARY KEY, since INTEGER NOT NULL);
+        INSERT OR IGNORE INTO discovery VALUES(1,0);",
+    )?;
+    SINCE.store(
+        db.query_row("SELECT since FROM discovery WHERE id=1", [], |r| r.get(0))?,
+        SeqCst,
+    );
     // Let the foreground window perform the initial scan.
     *LAST.lock().unwrap() = Some(Instant::now());
     let open = MenuItem::with_id(app, "open", "打开 AgentTree", true, None::<&str>)?;
@@ -204,6 +262,7 @@ pub fn install(app: &mut tauri::App) -> Result<()> {
         })
         .build(app)?;
     let handle = app.handle().clone();
+    thread::spawn(discover);
     thread::spawn(move || {
         let mut displayed = None;
         let mut was_parked = false;

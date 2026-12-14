@@ -9,6 +9,8 @@
     <script src="analysis.js" defer></script>
     <script src="app.js" defer></script>
     <script src="settings.js" defer></script>
+    <link rel="stylesheet" href="git.css" />
+    <script src="git.js" defer></script>
   </head>
   <body>
     <header>
@@ -30,6 +32,9 @@
       <button id="add"><i>&#xE710;</i>添加目录</button>
       <button id="ai"><i>&#xE756;</i>让 AI 登记</button>
       <button id="historyBtn"><i>&#xE81C;</i>导入历史</button>
+      <button id="gitBtn" title="查看项目根目录的改动和提交历史" disabled>
+        <i>&#xE8CE;</i>Git
+      </button>
       <b></b>
       <button id="locate"><i>&#xE8DA;</i>定位原文件</button>
       <button id="remove"><i>&#xE738;</i>移除引用</button>
@@ -90,6 +95,21 @@
     <dialog id="settings" aria-labelledby="settingsTitle">
       <form>
         <h2 id="settingsTitle">设置</h2>
+        <div class="pref">
+          <div>
+            <strong>自动登记 AI 工作目录</strong
+            ><small
+              >从开启时起，按 Codex、Antigravity 和 WorkBuddy
+              的本地会话时间登记活跃目录。已移除的关联保持隐藏。</small
+            ><small id="discoveryError"></small>
+          </div>
+          <input
+            type="checkbox"
+            role="switch"
+            id="automatic"
+            aria-label="自动登记 AI 工作目录"
+          />
+        </div>
         <div class="pref">
           <div>
             <strong>关闭窗口时收起到托盘</strong
@@ -157,6 +177,21 @@
           <button class="primary" id="savePrefs">保存</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="gitView" aria-labelledby="gitTitle">
+      <div class="gitHead">
+        <h2 id="gitTitle"></h2>
+        <button id="gitRefresh">刷新</button><button id="gitClose">关闭</button>
+      </div>
+      <div id="gitSummary"></div>
+      <div class="gitHead">
+        <button id="gitChanges">未提交改动</button
+        ><button id="gitHistory">提交历史</button>
+      </div>
+      <div class="gitBody">
+        <div id="gitList"></div>
+        <pre id="patch"></pre>
+      </div>
     </dialog>
   </body>
 </html>

@@ -1,5 +1,5 @@
 const settings = $("#settings");
-const prefFields = ["tray", "startup", "threshold", "interval"];
+const prefFields = ["automatic", "tray", "startup", "threshold", "interval"];
 $("#settingsBtn").onclick = async () => {
   const prefs = await api("preferences");
   for (const k of prefFields) {
@@ -39,6 +39,12 @@ settings.querySelector("form").onsubmit = async (event) => {
 async function checkStatus() {
   if (document.hidden) return;
   const status = await api("status");
+  $("#discoveryError").textContent = status.discovery || "";
+  const intro = $("#autoIntro");
+  if (intro)
+    intro.textContent = status.automatic
+      ? "自动登记已开启，正在等待新的会话记录。"
+      : "可开启自动登记，也可以让 AI 登记当前项目。";
   const el = $("#alert");
   el.hidden = !status.error && !status.bytes;
   el.textContent = status.error

@@ -3,6 +3,30 @@ use rusqlite::Connection;
 use tempfile::tempdir;
 
 #[test]
+fn automatic_discovery_skips_old_unknown_and_removed_links() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().to_str().unwrap();
+    let files = [("Codex", dir.path().join("state_5.sqlite"))];
+    let db = Connection::open(&files[0].1)?;
+    db.execute_batch("CREATE TABLE threads(cwd,updated_at)")?;
+    db.execute("INSERT INTO threads VALUES (?1,1),(?1,NULL)", [path])?;
+    let mut index = Connection::open_in_memory()?;
+    init(&index)?;
+    let mut m = Monitor::default();
+    m.poll_since(&mut index, &files, Some(1500))?;
+    assert!(list(&index)?.is_empty());
+    db.execute_batch("UPDATE threads SET updated_at=2")?;
+    m.poll_since(&mut index, &files, Some(1500))?;
+    assert_eq!(list(&index)?[0].time, Some(2000));
+    edit(&index, "Codex", path, false)?;
+    db.execute_batch("UPDATE threads SET updated_at=3")?;
+    m.poll_since(&mut index, &files, Some(1500))?;
+    assert!(list(&index)?.is_empty());
+    assert!(files[0].1.is_file());
+    Ok(())
+}
+
+#[test]
 fn wal_changes_idle_and_external_edits() -> Result<()> {
     let dir = tempdir()?;
     let path = dir.path().to_str().unwrap();
@@ -50,10 +74,12 @@ fn failures_are_isolated_and_retried() -> Result<()> {
         [dir.path().to_str().unwrap()],
     )?;
     assert_eq!(m.poll(&mut index, &files)?.notices.len(), 1);
+    assert!(m.failure().is_some());
     assert_eq!(list(&index)?[0].time, None);
     assert!(m.poll(&mut index, &files)?.notices.is_empty());
     a.execute_batch("CREATE TABLE threads(cwd,updated_at)")?;
     assert_eq!(m.poll(&mut index, &files)?.notices.len(), 1);
+    assert!(m.failure().is_none());
     a.execute_batch("BEGIN EXCLUSIVE")?;
     assert_eq!(m.poll(&mut index, &files)?.notices.len(), 1);
     a.execute_batch("ROLLBACK")?;

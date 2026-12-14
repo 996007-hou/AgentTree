@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod git;
 mod resident;
 use agenttree::{Result, index, key, list};
 use serde_json::{Value, json};
@@ -165,6 +166,7 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             *PREVIEW.lock().map_err(|_| "请重新预览")? = entries;
             Ok(json!({"items":candidates,"errors":errors}))
         }
+        "git" => git::view(&checked(Path::new(path))?, tool),
         "browse" => items(&checked(Path::new(path))?),
         "open" | "locate" => {
             let p = checked(Path::new(path))?;

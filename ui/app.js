@@ -147,7 +147,7 @@ function parent() {
   else go(home);
 }
 async function load(poll = false) {
-  if (poll && (dlg.open || !loaded || document.hidden)) return;
+  if (poll && ($("dialog[open]") || !loaded || document.hidden)) return;
   loaded = false;
   const id = ++seq;
   if (!poll) {
@@ -373,7 +373,8 @@ function render() {
   search.placeholder = analysis ? "筛选目录和大文件" : "搜索当前列表";
   if (analysis) {
     selected = null;
-    $("#locate").disabled =
+    $("#gitBtn").disabled =
+      $("#locate").disabled =
       $("#remove").disabled =
       $("#copyPath").hidden =
         true;
@@ -505,10 +506,10 @@ function updateEmpty(dir, q) {
     if (q || dir) empty.textContent = q ? "没有匹配的项目" : "此文件夹为空";
     else {
       empty.innerHTML =
-        folder +
-        "<h2>把工作目录加入 AgentTree</h2><p>让 AI 登记当前项目，或从电脑中选择文件夹。<br>文件会留在原来的位置。</p>";
+        '<img src="brand.svg" width="80" alt=""><h2>把工作目录加入 AgentTree</h2><p><span id="autoIntro">可开启自动登记，也可以让 AI 登记当前项目。</span><br>只添加目录引用，文件保留在原位置。</p>';
       button(empty, "让 AI 登记", () => promptFor("ai"), "primary");
       button(empty, "选择文件夹", () => promptFor("add"));
+      button(empty, "自动登记设置", () => $("#settingsBtn").click());
     }
   }
   choose(shown.findIndex((e) => e.path === selected?.path));
@@ -548,6 +549,9 @@ function choose(i) {
   $("#copyPath").hidden = !selected && !isDir();
   $("#locate").disabled = !selected || selected.available === false;
   $("#remove").disabled = !selected || isDir();
+  $("#gitBtn").disabled = isDir()
+    ? false
+    : !selected || selected.available === false;
 }
 async function enter() {
   if (!selected) return;
@@ -608,7 +612,7 @@ $("#theme").onclick = () => {
   localStorage.theme = dark ? "dark" : "light";
 };
 document.onkeydown = (e) => {
-  if (dlg.open || $("#settings").open) return;
+  if ($("dialog[open]")) return;
   const action = e.altKey
     ? { ArrowLeft: "back", ArrowRight: "forward", ArrowUp: "up" }[e.key]
     : e.key === "F5"

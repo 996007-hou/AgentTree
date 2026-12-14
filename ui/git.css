@@ -1,0 +1,88 @@
+#gitView {
+  width: min(1040px, 94vw);
+  height: 86vh;
+  padding: 18px 22px;
+}
+#gitView[open] {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  gap: 10px;
+}
+.gitHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#gitTitle {
+  margin: 0 auto 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#gitSummary,
+#gitList small {
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.gitBody {
+  display: grid;
+  grid-template-columns: 32% minmax(0, 1fr);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: hidden;
+}
+#gitList {
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  padding: 4px;
+}
+#gitList button,
+#gitList small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  width: 100%;
+}
+#gitList small {
+  margin-top: 5px;
+  font-size: 12px;
+}
+#gitView [aria-pressed="true"] {
+  background: var(--active);
+  box-shadow: inset 3px 0 var(--accent);
+}
+#patch {
+  margin: 0;
+  background: var(--nav);
+  padding: 14px;
+  overflow: auto;
+  user-select: text;
+  font:
+    13px/1.65 Consolas,
+    monospace;
+}
+#patch span {
+  display: inline-block;
+  min-width: 100%;
+}
+#patch .meta {
+  color: var(--accent);
+}
+#patch .added {
+  background: #14b86829;
+}
+#patch .deleted {
+  background: #ee50432b;
+}
+@media (max-width: 920px) {
+  #bar {
+    gap: 0;
+    padding: 0 6px;
+  }
+  #bar button {
+    padding: 6px;
+    white-space: nowrap;
+  }
+}
