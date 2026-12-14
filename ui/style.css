@@ -232,7 +232,7 @@ article {
 #columns,
 .row {
   display: grid;
-  grid-template-columns: minmax(160px, 1fr) 24% 15% 22%;
+  grid-template-columns: minmax(120px, 1fr) 20% 9% 17% 23%;
   align-items: center;
 }
 #columns {
@@ -387,12 +387,138 @@ select {
   }
   #columns,
   .row {
-    grid-template-columns: minmax(135px, 1fr) 27% 13% 23%;
+    grid-template-columns: minmax(115px, 1fr) 25% 10% 17% 21%;
   }
   #bar button {
     padding: 7px;
   }
   header {
     padding: 8px;
+  }
+}
+.inside :is(#columns, .row) {
+  grid-template-columns: minmax(140px, 1fr) 25% 15% 28%;
+}
+#usage {
+  margin: 0 12px;
+  padding: 13px 0 11px;
+  border-bottom: 1px solid var(--line);
+}
+.summary,
+#segments,
+#legend,
+.metrics {
+  display: flex;
+  align-items: center;
+}
+.summary {
+  gap: 12px;
+}
+.summary strong {
+  font-size: 19px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+#fold {
+  font-weight: 600;
+  padding: 5px 0;
+}
+#fold i {
+  font-size: 11px;
+}
+#fold[aria-expanded="false"] i {
+  transform: rotate(-90deg);
+}
+#meta,
+#warning {
+  font-size: 12px;
+  color: var(--sub);
+}
+#warning {
+  margin-top: 6px;
+}
+.metrics {
+  margin-left: auto;
+  background: var(--hover);
+  padding: 3px;
+  border-radius: 6px;
+}
+.metrics button {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+.metrics button[aria-pressed="true"] {
+  background: var(--bg);
+  color: var(--accent);
+  box-shadow: 0 1px 3px #0002;
+}
+#segments {
+  height: 14px;
+  overflow: hidden;
+  border-radius: 4px;
+  margin: 12px 0 6px;
+}
+#segments button {
+  height: 100%;
+  border-radius: 0;
+  min-width: 0;
+  padding: 0;
+}
+#segments button:hover:enabled {
+  filter: brightness(1.18);
+}
+#legend {
+  gap: 8px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#legend button {
+  font-size: 12px;
+  gap: 5px;
+  padding: 3px 2px;
+  min-width: fit-content;
+  color: var(--sub);
+}
+#legend em {
+  max-width: 105px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-style: normal;
+  color: var(--ink);
+}
+#legend u {
+  height: 9px;
+  width: 9px;
+  border-radius: 2px;
+}
+#usage button:disabled {
+  opacity: 1;
+}
+.meter {
+  font-variant-numeric: tabular-nums;
+  justify-content: space-between;
+}
+.meter span {
+  height: 6px;
+  flex: 1;
+  background: var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.meter u {
+  display: block;
+  height: 100%;
+  background: #2587d9;
+  border-radius: 4px;
+}
+@media (max-width: 960px) {
+  #usage {
+    margin: 0 6px;
+  }
+  .summary {
+    gap: 8px;
+  }
+  #legend em {
+    max-width: 65px;
   }
 }

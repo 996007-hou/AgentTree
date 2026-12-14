@@ -3,6 +3,8 @@ use agenttree::{Result, index, key, list};
 use serde_json::{Value, json};
 use std::sync::Mutex;
 static PREVIEW: Mutex<Vec<agenttree::Entry>> = Mutex::new(Vec::new());
+static USAGE: std::sync::LazyLock<Mutex<agenttree::usage::Cache>> =
+    std::sync::LazyLock::new(Default::default);
 use std::{
     collections::HashSet,
     env, fs,
@@ -49,6 +51,31 @@ fn items(dir: &Path) -> Result<Value> {
 fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
     let mut db = index()?;
     match action {
+        "usage" | "rescan" => {
+            let children = path.len() > 2;
+            let paths = if children {
+                vec![checked(Path::new(path))?]
+            } else {
+                let mut unique = HashSet::new();
+                list(&db)?
+                    .into_iter()
+                    .filter(|e| tool.is_empty() || e.tool == tool)
+                    .filter(|e| {
+                        path.is_empty()
+                            || e.path
+                                .get(..2)
+                                .is_some_and(|d| d.eq_ignore_ascii_case(path))
+                    })
+                    .filter(|e| unique.insert(key(&e.path)))
+                    .map(|e| PathBuf::from(e.path))
+                    .collect()
+            };
+            Ok(USAGE
+                .lock()
+                .map_err(|_| "请重启以恢复统计")?
+                .poll(&paths, children, action == "rescan")
+                .unwrap_or(Value::Null))
+        }
         "list" => {
             let entries=list(&db)?.into_iter().map(|e|json!({"path":e.path,"tool":e.tool,"time":e.time,"available":Path::new(&e.path).is_dir()})).collect::<Vec<_>>();
             Ok(json!(entries))

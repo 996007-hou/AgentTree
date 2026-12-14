@@ -1,0 +1,279 @@
+//! Windows metadata-only accounting. No file contents are read.
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    os::windows::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Storage::FileSystem::*,
+    System::Threading::WaitForSingleObject,
+};
+
+type Identity = (u64, [u8; 16]);
+#[derive(Default, Copy, Clone, PartialEq)]
+struct Size {
+    logical: u64,
+    disk: u64,
+}
+impl Size {
+    fn add(&mut self, v: Self) {
+        self.logical += v.logical;
+        self.disk += v.disk
+    }
+    fn value(self) -> Value {
+        json!({"logical":self.logical,"disk":self.disk})
+    }
+}
+fn measure(path: &Path) -> Option<(Identity, Size)> {
+    let file = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let mut id = FILE_ID_INFO::default();
+    let mut data = FILE_STANDARD_INFO::default();
+    // Both outputs match the requested information classes and live until the calls return.
+    unsafe {
+        if GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut id).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        ) == 0
+            || GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileStandardInfo,
+                (&raw mut data).cast(),
+                size_of::<FILE_STANDARD_INFO>() as u32,
+            ) == 0
+        {
+            return None;
+        }
+    }
+    Some((
+        (id.VolumeSerialNumber, id.FileId.Identifier),
+        Size {
+            logical: data.EndOfFile.try_into().ok()?,
+            disk: data.AllocationSize.try_into().ok()?,
+        },
+    ))
+}
+
+struct Watch(isize);
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // Each owned handle is closed exactly once.
+        unsafe {
+            FindCloseChangeNotification(self.0 as HANDLE);
+        }
+    }
+}
+impl Watch {
+    fn new(p: &Path) -> Option<Self> {
+        let path: Vec<_> = p.as_os_str().encode_wide().chain([0]).collect();
+        let flags = FILE_NOTIFY_CHANGE_FILE_NAME
+            | FILE_NOTIFY_CHANGE_DIR_NAME
+            | FILE_NOTIFY_CHANGE_LAST_WRITE
+            | FILE_NOTIFY_CHANGE_SIZE
+            | FILE_NOTIFY_CHANGE_ATTRIBUTES;
+        // path is a NUL-terminated buffer kept alive across this call.
+        let h = unsafe { FindFirstChangeNotificationW(path.as_ptr(), 1, flags) };
+        (h != INVALID_HANDLE_VALUE).then(|| Self(h as isize))
+    }
+    fn dirty(&self) -> Option<bool> {
+        let h = self.0 as HANDLE;
+        // No outstanding waits: only the mutex-protected cache uses this handle.
+        unsafe {
+            match WaitForSingleObject(h, 0) {
+                WAIT_TIMEOUT => Some(false),
+                WAIT_OBJECT_0 if FindNextChangeNotification(h) != 0 => Some(true),
+                _ => None,
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Group {
+    files: HashMap<Identity, Size>,
+    skipped: usize,
+}
+impl Group {
+    fn scan(root: &Path) -> Self {
+        let mut group = Self::default();
+        let mut stack = vec![root.to_owned()];
+        while let Some(p) = stack.pop() {
+            let Ok(meta) = fs::symlink_metadata(&p) else {
+                group.skipped += 1;
+                continue;
+            };
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                group.skipped += 1;
+                continue;
+            }
+            if meta.is_dir() {
+                let Ok(entries) = fs::read_dir(p) else {
+                    group.skipped += 1;
+                    continue;
+                };
+                for e in entries {
+                    match e {
+                        Ok(child) => stack.push(child.path()),
+                        Err(_) => group.skipped += 1,
+                    }
+                }
+            } else if let Some((id, size)) = measure(&p) {
+                group.files.insert(id, size);
+            } else {
+                group.skipped += 1
+            }
+        }
+        group
+    }
+}
+
+struct Snapshot {
+    watch: Option<Watch>,
+    groups: Vec<(PathBuf, Group)>,
+    skipped: usize,
+    checked: Instant,
+    available: bool,
+}
+impl Snapshot {
+    fn scan(path: &Path, children: bool, watch: Option<Watch>) -> Self {
+        let mut groups = Vec::new();
+        let mut skipped = 0;
+        let available = path.is_dir();
+        if children {
+            match fs::read_dir(path) {
+                Ok(dir) => {
+                    for entry in dir {
+                        match entry {
+                            Ok(e) => groups.push((e.path(), Group::scan(&e.path()))),
+                            Err(_) => skipped += 1,
+                        }
+                    }
+                }
+                Err(_) => skipped += 1,
+            }
+        } else {
+            groups.push((path.to_owned(), Group::scan(path)))
+        }
+        Self {
+            watch,
+            groups,
+            skipped,
+            checked: Instant::now(),
+            available,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Cache {
+    children: bool,
+    sources: HashMap<PathBuf, Snapshot>,
+}
+impl Cache {
+    // Top-level paths are already filtered to the active tool and drive.
+    pub fn poll(&mut self, paths: &[PathBuf], children: bool, force: bool) -> Option<Value> {
+        if children != self.children {
+            self.sources.clear();
+            self.children = children;
+        }
+        let active: HashSet<_> = paths.iter().collect();
+        let mut changed = force || active.len() != self.sources.len();
+        let mut resized = HashMap::new();
+        self.sources.retain(|p, _| active.contains(p));
+        for p in active {
+            let mut watch = None;
+            if let Some(old) = self.sources.get_mut(p) {
+                let dirty = old.watch.as_ref().and_then(Watch::dirty);
+                let timeout = if dirty.is_some() { 300 } else { 10 };
+                let unchanged = dirty == Some(false) || old.watch.is_none();
+                if !force
+                    && unchanged
+                    && old.available == p.is_dir()
+                    && old.checked.elapsed() < Duration::from_secs(timeout)
+                {
+                    continue;
+                }
+                if dirty == Some(true) {
+                    watch = old.watch.take()
+                }
+            }
+            // Arm before enumerating so changes during a long traversal trigger a follow-up.
+            let watch = watch.or_else(|| Watch::new(p));
+            let fresh = Snapshot::scan(p, children, watch);
+            // Windows may only notify the path used for a hard-link write.
+            // Carry updated identities into other cached roots before aggregating.
+            if !children
+                && !force
+                && let Some(old) = self.sources.get(p)
+            {
+                let before = &old.groups[0].1.files;
+                for (&id, &size) in &fresh.groups[0].1.files {
+                    if before.get(&id).is_some_and(|prev| *prev != size) {
+                        resized.insert(id, size);
+                    }
+                }
+            }
+            self.sources.insert(p.clone(), fresh);
+            changed = true;
+        }
+        if !resized.is_empty() {
+            for source in self.sources.values_mut() {
+                for (id, size) in &resized {
+                    if let Some(old) = source.groups[0].1.files.get_mut(id) {
+                        *old = *size;
+                    }
+                }
+            }
+        }
+        changed.then(|| self.report())
+    }
+    fn report(&self) -> Value {
+        let mut owners: HashMap<Identity, (Option<&PathBuf>, Size)> = HashMap::new();
+        let mut rows = HashMap::new();
+        let mut skipped = 0;
+        let mut unwatched = 0;
+        for source in self.sources.values() {
+            skipped += source.skipped;
+            unwatched += usize::from(source.watch.is_none());
+            for (path, group) in &source.groups {
+                let mut sum = Size::default();
+                skipped += group.skipped;
+                for (&id, &size) in &group.files {
+                    sum.add(size);
+                    owners
+                        .entry(id)
+                        .and_modify(|o| o.0 = None)
+                        .or_insert((Some(path), size));
+                }
+                rows.insert(path, (sum, Size::default(), group.skipped));
+            }
+        }
+        let mut total = Size::default();
+        let mut shared = Size::default();
+        for (owner, size) in owners.values() {
+            total.add(*size);
+            if let Some(p) = owner {
+                rows.get_mut(p).unwrap().1.add(*size)
+            } else {
+                shared.add(*size)
+            }
+        }
+        let items=rows.into_iter().map(|(p,(size,exclusive,missing))|{
+            json!({"path":p.to_string_lossy(),"size":size.value(),"exclusive":exclusive.value(),"skipped":missing})
+        }).collect::<Vec<_>>();
+        json!({"total":total.value(),"shared":shared.value(),"count":owners.len(),"skipped":skipped,"items":items,"unwatched":unwatched})
+    }
+}

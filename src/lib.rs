@@ -7,6 +7,8 @@ use std::{
 };
 use url::Url;
 pub mod monitor;
+#[cfg(windows)]
+pub mod usage;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub const TOOLS: [&str; 3] = ["Codex", "Antigravity", "WorkBuddy"];

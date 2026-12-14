@@ -139,10 +139,12 @@ function parent() {
   else go(home);
 }
 async function load(poll = false) {
-  if (poll && (dlg.open || !loaded || isDir() || document.hidden)) return;
+  if (poll && (dlg.open || !loaded || document.hidden)) return;
+  loaded = false;
   const id = ++seq;
   if (!poll) {
-    loaded = false;
+    stats = null;
+    measured.clear();
     notice();
     files = [];
     tree();
@@ -152,9 +154,15 @@ async function load(poll = false) {
     $("#empty").textContent = "正在读取…";
   }
   try {
+    const view = here();
+    const scope = view.dirs.at(-1) || view.drive;
+    const update = poll ? await api("usage", view.tool, scope) : null;
+    if (id !== seq) return;
+    if (poll && !update && isDir()) return;
     const data = await api("list");
     if (id !== seq) return;
-    if (poll && JSON.stringify(data) === JSON.stringify(links)) return;
+    if (poll && !update && JSON.stringify(data) === JSON.stringify(links))
+      return;
     links = data;
     if (isDir()) {
       const result = await api("browse", "", here().dirs.at(-1));
@@ -162,10 +170,25 @@ async function load(poll = false) {
       files = result.items;
       if (result.skipped) notice(result.skipped + " 个项目无法读取");
     }
+    if (!poll) {
+      tree();
+      render();
+    }
+    const report = update || (await api("rescan", view.tool, scope));
+    if (id !== seq) return;
+    stats = report;
+    measured = new Map(
+      report.items.map((item) => [item.path.toLowerCase(), item]),
+    );
     tree();
     render();
   } catch (e) {
     if (id === seq) {
+      if (isDir()) {
+        files = [];
+        stats = null;
+        render();
+      }
       notice("无法读取，请检查路径、磁盘连接和访问权限。" + e);
       $("#empty").hidden = true;
     }
@@ -217,19 +240,140 @@ function size(bytes) {
     ["B", "KB", "MB", "GB", "TB"][i]
   );
 }
+let stats = null,
+  measured = new Map(),
+  metric = "disk";
+const palette = [
+  "#1677d2",
+  "#0d998b",
+  "#8463ce",
+  "#d6881e",
+  "#bc5084",
+  "#8997a6",
+];
+const measurement = (e) => measured.get(e.path.toLowerCase());
+function focusItem(item) {
+  search.value = "";
+  render();
+  const i = shown.findIndex(
+    (e) => e.path.toLowerCase() === item.path.toLowerCase(),
+  );
+  if (i < 0) return;
+  choose(i);
+  $rows.children[i].scrollIntoView({ block: "nearest" });
+  $rows.focus();
+}
+function chart() {
+  const box = $("#usage");
+  box.hidden = !isDir() && !roots().length;
+  if (box.hidden) return;
+  for (const k of ["disk", "logical"])
+    $("#" + k).setAttribute("aria-pressed", metric === k);
+  const segments = $("#segments"),
+    legend = $("#legend"),
+    warning = $("#warning");
+  segments.replaceChildren();
+  legend.replaceChildren();
+  warning.hidden = true;
+  $("#total").textContent = stats ? size(stats.total[metric]) : "正在统计…";
+  $("#meta").textContent = stats
+    ? stats.count.toLocaleString() + " 个文件 · 已去重"
+    : "";
+  $("#distribution").hidden =
+    !stats ||
+    !stats.total[metric] ||
+    $("#fold").getAttribute("aria-expanded") === "false";
+  if (!stats) return;
+  const warnings = [];
+  if (stats.skipped)
+    warnings.push(
+      "有 " + stats.skipped + " 项未计入（链接或无法读取），* 表示统计不完整",
+    );
+  if (stats.unwatched)
+    warnings.push(stats.unwatched + " 个目录未能监听，定期重试");
+  warning.textContent = warnings.join(" · ");
+  warning.hidden = !warnings.length;
+  const total = stats.total[metric];
+  if (!total) return;
+  const ranked = stats.items
+    .filter((e) => e.exclusive[metric] > 0)
+    .sort((a, b) => b.exclusive[metric] - a.exclusive[metric]);
+  const parts = ranked.slice(0, 4).map((item, i) => ({
+    item,
+    label: name(item.path),
+    bytes: item.exclusive[metric],
+    color: palette[i],
+  }));
+  if (stats.shared[metric])
+    parts.push({
+      label: "共享文件",
+      bytes: stats.shared[metric],
+      color: palette[4],
+    });
+  if (ranked.length > 4)
+    parts.push({
+      label: "其他",
+      bytes: ranked.slice(4).reduce((n, e) => n + e.exclusive[metric], 0),
+      color: palette[5],
+    });
+  for (const { label, item, bytes, color } of parts) {
+    const pct = (100 * bytes) / total;
+    const title =
+      label +
+      " · " +
+      size(bytes) +
+      " · " +
+      pct.toFixed(1) +
+      "%" +
+      (item
+        ? "（独占，点击定位）"
+        : label === "共享文件"
+          ? "（多个项目共同引用的文件）"
+          : "（其余项目）");
+    const action = item ? () => focusItem(item) : null;
+    const segment = button(segments, "", action);
+    segment.style.width = pct + "%";
+    segment.style.background = color;
+    segment.setAttribute("aria-label", title);
+    const key = button(
+      legend,
+      "<u></u><em>" + esc(label) + "</em>" + size(bytes),
+      action,
+    );
+    key.firstChild.style.background = color;
+    for (const el of [segment, key]) {
+      el.title = title;
+      el.disabled = !item;
+    }
+  }
+}
+for (const k of ["disk", "logical"])
+  $("#" + k).onclick = () => {
+    metric = k;
+    render();
+  };
+$("#fold").onclick = () => {
+  const b = $("#fold"),
+    was = b.getAttribute("aria-expanded") === "true";
+  b.setAttribute("aria-expanded", String(!was));
+  chart();
+};
 function render() {
+  chart();
   const dir = isDir(),
     cols = $("#columns");
   const columns = dir
-    ? { name: "名称", time: "修改日期", type: "类型", bytes: "大小" }
+    ? { name: "名称", time: "修改日期", type: "类型" }
     : { name: "名称", time: "最近会话", drive: "盘符", tool: "使用工具" };
+  columns.usage = metric === "disk" ? "磁盘占用" : "文件大小";
+  $("article").classList.toggle("inside", dir);
   cols.replaceChildren();
   for (const [k, title] of Object.entries(columns)) {
     button(
       cols,
       title + (k === order ? glyph(sign === 1 ? "E70E" : "E70D") : ""),
       () => {
-        sign = k === order ? -sign : k === "time" ? -1 : 1;
+        sign = k === order ? -sign : ["time", "usage"].includes(k) ? -1 : 1;
         order = k;
         render();
       },
@@ -239,19 +383,23 @@ function render() {
   shown = (dir ? files : roots()).filter((e) =>
     [e.name, e.path, e.tools?.join(" ")].join(" ").toLowerCase().includes(q),
   );
-  for (const e of shown)
+  for (const e of shown) {
+    const item = measurement(e);
+    e.usage =
+      item?.size[metric] ?? (!e.dir && metric === "logical" ? e.bytes : null);
     e.type = e.dir
       ? "文件夹"
       : e.name.includes(".")
         ? e.name.split(".").pop().toUpperCase()
         : "文件";
+  }
   shown.sort((a, b) => {
     const av = a[order] ?? "",
       bv = b[order] ?? "";
     return (
       Number(b.dir) - Number(a.dir) ||
       sign *
-        (["time", "bytes"].includes(order)
+        (["time", "usage"].includes(order)
           ? Number(av) - Number(bv)
           : String(av).localeCompare(String(bv), "zh-CN", { numeric: true }))
     );
@@ -269,17 +417,14 @@ function render() {
         date(e.time) +
         "</span><span>" +
         esc(dir ? e.type : e.drive) +
-        "</span><span><em>" +
-        esc(
-          dir
-            ? e.dir
-              ? ""
-              : size(e.bytes)
-            : e.available
-              ? e.tools.join(" · ")
-              : "目录不可用",
-        ) +
-        "</em></span></div>",
+        "</span>" +
+        (dir
+          ? ""
+          : "<span><em>" +
+            esc(e.available ? e.tools.join(" · ") : "目录不可用") +
+            "</em></span>") +
+        meter(e) +
+        "</div>",
     )
     .join("");
   $("#count").textContent = shown.length + (dir ? " 个项目" : " 个目录");
@@ -297,6 +442,29 @@ function render() {
     }
   }
   choose(shown.findIndex((e) => e.path === selected?.path));
+}
+function meter(e) {
+  const item = measurement(e);
+  if (e.available === false || e.usage == null || (!e.usage && item?.skipped))
+    return "<span>—</span>";
+  const pct = stats?.total[metric] ? (100 * e.usage) / stats.total[metric] : 0;
+  const tip = item
+    ? "磁盘占用 " +
+      size(item.size.disk) +
+      " · 文件大小 " +
+      size(item.size.logical) +
+      " · 含共享文件"
+    : "";
+  return (
+    '<span class="meter" title="' +
+    tip +
+    '"><span><u style="width:' +
+    pct +
+    '%"></u></span>' +
+    size(e.usage) +
+    (item?.skipped ? "*" : "") +
+    "</span>"
+  );
 }
 function choose(i) {
   $rows
@@ -462,4 +630,4 @@ async function promptFor(mode) {
 for (const mode of ["add", "ai", "historyBtn", "remove"])
   $("#" + mode).onclick = () => promptFor(mode);
 load();
-setInterval(() => load(true), 5000);
+setInterval(() => load(true), 1500);

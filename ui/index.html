@@ -36,6 +36,28 @@
       <nav aria-label="目录树"></nav>
       <article>
         <div id="notice" role="alert" hidden></div>
+        <section id="usage" hidden aria-label="空间分布">
+          <div class="summary">
+            <button id="fold" aria-expanded="true" title="展开或折叠空间分布">
+              空间分布 <i>&#xE70D;</i>
+            </button>
+            <strong id="total"></strong>
+            <span id="meta"></span>
+            <div class="metrics">
+              <button id="disk" title="按 Windows 返回的文件分配大小计量">
+                磁盘占用
+              </button>
+              <button id="logical" title="按文件内容的字节数计量">
+                文件大小
+              </button>
+            </div>
+          </div>
+          <div id="distribution">
+            <div id="segments"></div>
+            <div id="legend"></div>
+          </div>
+          <div id="warning" hidden></div>
+        </section>
         <div id="columns"></div>
         <div id="rows" role="listbox" aria-label="文件列表" tabindex="0"></div>
         <div id="empty" hidden></div>
