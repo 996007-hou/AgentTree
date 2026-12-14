@@ -1,0 +1,213 @@
+use chrono::DateTime;
+use rusqlite::{Connection, OpenFlags, params};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use url::Url;
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub const TOOLS: [&str; 3] = ["Codex", "Antigravity", "WorkBuddy"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub tool: String,
+    pub path: String,
+    pub time: Option<i64>,
+    pub playground: bool,
+}
+
+pub fn local_path(raw: &str) -> Option<String> {
+    let raw = raw.strip_prefix(r"\\?\").unwrap_or(raw);
+    if raw.contains('\0') || raw.starts_with(['\\', '/']) && cfg!(windows) {
+        return None;
+    }
+    let path = Path::new(raw);
+    if !path.is_absolute() {
+        return None;
+    }
+    let mut clean = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                if !clean.pop() {
+                    return None;
+                }
+            }
+            std::path::Component::CurDir => (),
+            _ => clean.push(part),
+        }
+    }
+    let path = clean;
+    Some(path.to_str()?.to_owned())
+}
+pub fn key(path: &str) -> String {
+    if cfg!(windows) {
+        path.to_lowercase()
+    } else {
+        path.to_owned()
+    }
+}
+
+pub fn sources(home: &Path, custom: Option<PathBuf>) -> Vec<(&'static str, PathBuf)> {
+    let mut files = BTreeSet::new();
+    for root in custom.into_iter().chain([home.join(".codex")]) {
+        match std::fs::read_dir(&root) {
+            Ok(dir) => {
+                for file in dir.flatten() {
+                    let p = file.path();
+                    if p.extension().is_some_and(|x| x == "sqlite")
+                        && p.file_stem()
+                            .and_then(|x| x.to_str())
+                            .and_then(|s| s.strip_prefix("state_"))
+                            .is_some_and(|s| s.parse::<u32>().is_ok())
+                    {
+                        files.insert(("Codex", p));
+                    }
+                }
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                eprintln!("Codex 目录不可用：{e}")
+            }
+            _ => (),
+        }
+    }
+    for (tool, name) in [
+        (
+            "Antigravity",
+            ".gemini/antigravity/conversation_summaries.db",
+        ),
+        ("WorkBuddy", ".workbuddy/workbuddy.db"),
+    ] {
+        let p = home.join(name);
+        if p.try_exists().unwrap_or(true) {
+            files.insert((tool, p));
+        }
+    }
+    files.into_iter().collect()
+}
+
+fn uri_path(s: &str) -> Option<String> {
+    let u = Url::parse(s).ok()?;
+    if u.scheme() != "file" || u.host_str().is_some() {
+        return None;
+    }
+    local_path(u.to_file_path().ok()?.to_str()?)
+}
+
+pub fn read(tool: &str, path: &Path) -> Result<Vec<Entry>> {
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    c.busy_timeout(Duration::from_millis(600))?;
+    let sql = match tool {
+        "Codex" => "SELECT cwd, updated_at, 0 FROM threads WHERE cwd IS NOT NULL",
+        "WorkBuddy" => {
+            "SELECT cwd, updated_at, is_playground FROM sessions WHERE deleted_at IS NULL AND cwd IS NOT NULL"
+        }
+        "Antigravity" => {
+            "SELECT workspace_uris, last_modified_time, 0 FROM conversation_summaries WHERE workspace_uris IS NOT NULL"
+        }
+        _ => return Err("未知工具".into()),
+    };
+    let mut q = c.prepare(sql)?;
+    let mut rows = q.query([])?;
+    let mut found = vec![];
+    while let Some(row) = rows.next()? {
+        let raw: String = row.get(0)?;
+        let time = match tool {
+            "Antigravity" => row
+                .get::<_, Option<String>>(1)?
+                .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+                .map(|t| t.timestamp_millis()),
+            "Codex" => row
+                .get::<_, Option<i64>>(1)?
+                .and_then(|s| s.checked_mul(1000)),
+            _ => row.get(1)?,
+        };
+        let playground = row.get::<_, Option<bool>>(2)?.unwrap_or(false);
+        let paths = if tool == "Antigravity" {
+            let Ok(uris) = serde_json::from_str::<Vec<String>>(&raw) else {
+                continue;
+            };
+            uris.iter().filter_map(|u| uri_path(u)).collect::<Vec<_>>()
+        } else {
+            local_path(&raw).into_iter().collect()
+        };
+        for path in paths {
+            found.push(Entry {
+                tool: tool.into(),
+                path,
+                time,
+                playground,
+            });
+        }
+    }
+    Ok(found)
+}
+
+pub fn init(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS links(
+ tool TEXT NOT NULL, k TEXT NOT NULL, path TEXT NOT NULL, ms INTEGER,
+ playground INTEGER NOT NULL, hidden INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(tool,k));",
+    )?;
+    Ok(())
+}
+
+// A hidden link survives future scans until the user explicitly restores it.
+pub fn import(c: &mut Connection, entries: &[Entry]) -> Result<()> {
+    let tx = c.transaction()?;
+    {
+        let mut q = tx.prepare(
+            "INSERT INTO links(tool,k,path,ms,playground) VALUES(?,?,?,?,?)
+ ON CONFLICT(tool,k) DO UPDATE SET ms=excluded.ms,path=excluded.path,playground=excluded.playground
+ WHERE excluded.ms IS NOT NULL AND (links.ms IS NULL OR excluded.ms>links.ms)",
+        )?;
+        for e in entries {
+            q.execute(params![e.tool, key(&e.path), e.path, e.time, e.playground])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn edit(c: &Connection, tool: &str, raw: &str, add: bool) -> Result<()> {
+    let tool = TOOLS
+        .into_iter()
+        .find(|t| t.eq_ignore_ascii_case(tool))
+        .ok_or("不支持的工具")?;
+    let path = local_path(raw).ok_or("请输入本地绝对路径")?;
+    if add {
+        if !Path::new(&path).is_dir() {
+            return Err("目录不存在或不可访问".into());
+        }
+        c.execute(
+            "INSERT INTO links(tool,k,path,playground) VALUES(?,?,?,0)
+ ON CONFLICT(tool,k) DO UPDATE SET hidden=0,path=excluded.path",
+            params![tool, key(&path), path],
+        )?;
+    } else if c.execute(
+        "UPDATE links SET hidden=1 WHERE tool=? AND k=? AND hidden=0",
+        params![tool, key(&path)],
+    )? == 0
+    {
+        return Err("没有找到此关联".into());
+    }
+    Ok(())
+}
+
+pub fn list(c: &Connection) -> Result<Vec<Entry>> {
+    let mut q = c.prepare(
+        "SELECT tool,path,ms,playground FROM links WHERE hidden=0 ORDER BY ms DESC,tool,k",
+    )?;
+    Ok(q.query_map([], |r| {
+        Ok(Entry {
+            tool: r.get(0)?,
+            path: r.get(1)?,
+            time: r.get(2)?,
+            playground: r.get(3)?,
+        })
+    })?
+    .collect::<rusqlite::Result<_>>()?)
+}

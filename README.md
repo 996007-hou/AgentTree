@@ -4,7 +4,31 @@
 
 AgentTree 是一款计划开源的 Windows AI 工作目录查看器。首批计划支持 Codex、Antigravity 和 WorkBuddy。
 
-当前处于产品规划阶段，尚无可安装版本。详见 [开发计划与验收标准](ROADMAP.md)。
+当前为 **v0.1 命令行验证版**，支持本地工作目录发现与引用管理。图形界面、文件监听和容量分析尚未实现。详见 [开发计划与验收标准](ROADMAP.md)。
+
+## Windows 快速开始
+
+安装 Rust 稳定工具链和 Visual Studio C++ 构建工具，在仓库根目录打开 PowerShell。
+
+```powershell
+cargo build --release --locked
+$app = ".\target\release\agenttree.exe"
+& $app preview
+```
+
+默认预览直接读取三款工具的本地历史，不保存索引。预览包括已隐藏的来源路径。确认要保存后再运行以下命令。
+
+| 命令 | 行为 |
+| --- | --- |
+| `& $app import` | 导入历史并显示已保存的关联，按最近会话排序 |
+| `& $app list` | 只查看本地索引 |
+| `& $app watch` | 每 5 秒重新查询历史并合并，关联或会话时间变化时输出列表，Ctrl+C 退出 |
+| `& $app remove Codex "D:\Projects\Demo"` | 隐藏该工具的引用，以后导入时保持隐藏 |
+| `& $app add Codex "D:\Projects\Demo"` | 添加或恢复已有目录的引用 |
+
+工具名可换成 Antigravity 或 WorkBuddy。索引默认位于 `%LOCALAPPDATA%\AgentTree\index.sqlite`，可用 `AGENTTREE_HOME` 指定独立目录。索引保留路径和隐藏状态，移除引用不会擦除索引中的记录。请勿公开索引或未脱敏的命令输出。
+
+当前按本地绝对路径合并，Windows 路径忽略大小写。跳过网络 URI、UNC 路径和已删除的 WorkBuddy 会话。历史采用追加合并，源记录消失时已导入的关联会保留。最近会话时间取自工具数据库，实际发现时间受工具写入和轮询间隔影响。数据库不兼容时会输出警告，其他来源可继续工作。
 
 ## 打开 AgentTree 会看到什么？
 
@@ -32,4 +56,4 @@ AgentTree 是一款计划开源的 Windows AI 工作目录查看器。首批计�
 
 ## 项目状态
 
-下一步验证三个工具的目录发现时机和历史导入，再制作可交互原型。技术栈和开源许可证尚未最终确定。欢迎通过 Issues 反馈使用场景，请先隐去私人路径、账号和会话信息。
+核心验证程序使用 Rust 与 SQLite。运行 `cargo test --locked` 执行隔离测试。桌面界面技术栈和开源许可证尚未最终确定。欢迎通过 Issues 反馈使用场景，请先隐去私人路径、账号和会话信息。
