@@ -6,3 +6,5 @@
 .env
 .env.*
 /target/
+/desktop/target/
+/desktop/gen/

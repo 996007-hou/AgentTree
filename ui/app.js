@@ -1,0 +1,465 @@
+const $ = (s) => document.querySelector(s);
+const api = (action, tool = "", path = "") =>
+  window.__TAURI__.core.invoke("explorer", { action, tool, path });
+const tools = ["Codex", "Antigravity", "WorkBuddy"];
+const glyph = (n) => '<i aria-hidden="true">&#x' + n + ";</i>";
+const folder =
+  '<svg viewBox="0 0 32 27" aria-hidden="true"><path fill="#dc9318" d="M1 5Q1 2 4 2H12L16 6H28Q31 6 31 9V22Q31 25 28 25H4Q1 25 1 22Z"/><path fill="#ffbf37" d="M1 4Q1 1 4 1H12L16 5H28Q31 5 31 8H1Z"/><rect x="3" y="8" width="26" height="10" rx="1" fill="#fff3ce"/><rect x="1" y="10" width="30" height="14" rx="2" fill="#ffd45b"/></svg>';
+const esc = (s) =>
+  String(s)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const icon = ["E943", "E7C1", "E8B7"];
+const $rows = $("#rows"),
+  search = $("#search"),
+  dlg = $("dialog"),
+  select = $("select");
+const home = { tool: "", drive: "", dirs: [] };
+let stack = [home],
+  cursor = 0,
+  links = [],
+  files = [],
+  shown = [],
+  selected,
+  order = "time",
+  sign = -1,
+  seq = 0,
+  loaded = false;
+const here = () => stack[cursor];
+const collapsed = new Set();
+const isDir = () => here().dirs.length > 0;
+const name = (p) => p.split("\\").filter(Boolean).pop() || p;
+const drive = (p) => p.slice(0, 2).toUpperCase();
+function notice(text = "") {
+  $("#notice").textContent = text;
+  $("#notice").hidden = !text;
+}
+window.onunhandledrejection = (e) => notice("操作失败，请重试。" + e.reason);
+const button = (parent, html, fn, cls = "") => {
+  const b = document.createElement("button");
+  b.innerHTML = html;
+  b.className = cls;
+  b.onclick = fn;
+  parent.append(b);
+  return b;
+};
+function tree() {
+  const nav = $("nav"),
+    v = here();
+  nav.replaceChildren();
+  button(
+    nav,
+    glyph("E80F") +
+      "全部工作目录<small>" +
+      new Set(links.map((l) => l.path.toLowerCase())).size +
+      "</small>",
+    () => go(home),
+    !v.tool ? "on" : "",
+  );
+  nav.append(document.createElement("hr"));
+  tools.forEach((t, i) => {
+    const group = document.createElement("div");
+    group.className = "group";
+    nav.append(group);
+    const list = links.filter((l) => l.tool === t);
+    const folded = collapsed.has(t);
+    const toggle = button(
+      group,
+      glyph(folded ? "E76C" : "E70D"),
+      () => {
+        folded ? collapsed.delete(t) : collapsed.add(t);
+        tree();
+      },
+      "toggle",
+    );
+    toggle.title = (folded ? "展开 " : "折叠 ") + t;
+    toggle.disabled = !list.length;
+    button(
+      group,
+      glyph(icon[i]) + t + "<small>" + list.length + "</small>",
+      () => {
+        collapsed.delete(t);
+        go({ ...home, tool: t });
+      },
+      v.tool === t && !v.drive ? "on" : "",
+    );
+    if (!folded)
+      for (const d of [...new Set(list.map((l) => drive(l.path)))].sort()) {
+        button(
+          nav,
+          glyph("EDA2") +
+            esc(d) +
+            " 盘<small>" +
+            list.filter((l) => drive(l.path) === d).length +
+            "</small>",
+          () => go({ tool: t, drive: d, dirs: [] }),
+          "drive " + (v.tool === t && v.drive === d ? "on" : ""),
+        );
+      }
+  });
+}
+function crumbs() {
+  const bar = $("#crumb"),
+    v = here();
+  bar.innerHTML = glyph("E8B7");
+  const add = (text, dest) => {
+    if (bar.children.length > 1)
+      bar.insertAdjacentHTML("beforeend", glyph("E76C"));
+    button(bar, esc(text), () => go(dest));
+  };
+  add("全部工作目录", home);
+  if (v.tool) add(v.tool, { ...home, tool: v.tool });
+  if (v.drive) add(v.drive + " 盘", { ...v, dirs: [] });
+  v.dirs.forEach((p, i) =>
+    add(name(p), { ...v, dirs: v.dirs.slice(0, i + 1) }),
+  );
+  bar.scrollLeft = bar.scrollWidth;
+  $("#back").disabled = !cursor;
+  $("#forward").disabled = cursor === stack.length - 1;
+  $("#up").disabled = !v.tool && !isDir();
+}
+function go(dest, offset = 0) {
+  if (offset) cursor += offset;
+  else if (JSON.stringify(here()) !== JSON.stringify(dest)) {
+    stack.splice(++cursor, Infinity, dest);
+  }
+  selected = null;
+  search.value = "";
+  order = isDir() ? "name" : "time";
+  sign = isDir() ? 1 : -1;
+  $rows.scrollTop = 0;
+  load();
+}
+function parent() {
+  const v = here();
+  if (isDir()) go({ ...v, dirs: v.dirs.slice(0, -1) });
+  else if (v.drive) go({ ...v, drive: "" });
+  else go(home);
+}
+async function load(poll = false) {
+  if (poll && (dlg.open || !loaded || isDir() || document.hidden)) return;
+  const id = ++seq;
+  if (!poll) {
+    loaded = false;
+    notice();
+    files = [];
+    tree();
+    crumbs();
+    render();
+    $("#empty").hidden = false;
+    $("#empty").textContent = "正在读取…";
+  }
+  try {
+    const data = await api("list");
+    if (id !== seq) return;
+    if (poll && JSON.stringify(data) === JSON.stringify(links)) return;
+    links = data;
+    if (isDir()) {
+      const result = await api("browse", "", here().dirs.at(-1));
+      if (id !== seq) return;
+      files = result.items;
+      if (result.skipped) notice(result.skipped + " 个项目无法读取");
+    }
+    tree();
+    render();
+  } catch (e) {
+    if (id === seq) {
+      notice("无法读取，请检查路径、磁盘连接和访问权限。" + e);
+      $("#empty").hidden = true;
+    }
+  } finally {
+    if (id === seq) loaded = true;
+  }
+}
+function roots() {
+  const m = new Map(),
+    v = here();
+  for (const l of links) {
+    if ((v.tool && l.tool !== v.tool) || (v.drive && drive(l.path) !== v.drive))
+      continue;
+    const k = l.path.toLowerCase();
+    if (!m.has(k))
+      m.set(k, {
+        ...l,
+        name: name(l.path),
+        drive: drive(l.path),
+        tools: [],
+        dir: true,
+      });
+    m.get(k).tools.push(l.tool);
+  }
+  return [...m.values()];
+}
+function date(ms) {
+  if (!ms) return "—";
+  const d = new Date(ms),
+    pad = (n) => String(n).padStart(2, "0");
+  return (
+    d.getFullYear() +
+    "/" +
+    pad(d.getMonth() + 1) +
+    "/" +
+    pad(d.getDate()) +
+    " " +
+    pad(d.getHours()) +
+    ":" +
+    pad(d.getMinutes())
+  );
+}
+function size(bytes) {
+  if (bytes == null) return "—";
+  const i = Math.min(4, Math.floor(Math.log2(Math.max(bytes, 1)) / 10));
+  return (
+    (bytes / 1024 ** i).toFixed(i ? 1 : 0) +
+    " " +
+    ["B", "KB", "MB", "GB", "TB"][i]
+  );
+}
+function render() {
+  const dir = isDir(),
+    cols = $("#columns");
+  const columns = dir
+    ? { name: "名称", time: "修改日期", type: "类型", bytes: "大小" }
+    : { name: "名称", time: "最近会话", drive: "盘符", tool: "使用工具" };
+  cols.replaceChildren();
+  for (const [k, title] of Object.entries(columns)) {
+    button(
+      cols,
+      title + (k === order ? glyph(sign === 1 ? "E70E" : "E70D") : ""),
+      () => {
+        sign = k === order ? -sign : k === "time" ? -1 : 1;
+        order = k;
+        render();
+      },
+    );
+  }
+  const q = search.value.trim().toLowerCase();
+  shown = (dir ? files : roots()).filter((e) =>
+    [e.name, e.path, e.tools?.join(" ")].join(" ").toLowerCase().includes(q),
+  );
+  for (const e of shown)
+    e.type = e.dir
+      ? "文件夹"
+      : e.name.includes(".")
+        ? e.name.split(".").pop().toUpperCase()
+        : "文件";
+  shown.sort((a, b) => {
+    const av = a[order] ?? "",
+      bv = b[order] ?? "";
+    return (
+      Number(b.dir) - Number(a.dir) ||
+      sign *
+        (["time", "bytes"].includes(order)
+          ? Number(av) - Number(bv)
+          : String(av).localeCompare(String(bv), "zh-CN", { numeric: true }))
+    );
+  });
+  $rows.innerHTML = shown
+    .map(
+      (e, i) =>
+        '<div class="row" role="option" data-index="' +
+        i +
+        '"><span>' +
+        (e.dir ? folder : glyph("E8A5")) +
+        "<em>" +
+        esc(e.name) +
+        "</em></span><span>" +
+        date(e.time) +
+        "</span><span>" +
+        esc(dir ? e.type : e.drive) +
+        "</span><span><em>" +
+        esc(
+          dir
+            ? e.dir
+              ? ""
+              : size(e.bytes)
+            : e.available
+              ? e.tools.join(" · ")
+              : "目录不可用",
+        ) +
+        "</em></span></div>",
+    )
+    .join("");
+  $("#count").textContent = shown.length + (dir ? " 个项目" : " 个目录");
+  const empty = $("#empty");
+  empty.hidden = !!shown.length;
+  if (!shown.length) {
+    empty.replaceChildren();
+    if (q || dir) empty.textContent = q ? "没有匹配的项目" : "此文件夹为空";
+    else {
+      empty.innerHTML =
+        folder +
+        "<h2>把工作目录加入 AgentTree</h2><p>让 AI 登记当前项目，或从电脑中选择文件夹。<br>文件会留在原来的位置。</p>";
+      button(empty, "让 AI 登记", () => promptFor("ai"), "primary");
+      button(empty, "选择文件夹", () => promptFor("add"));
+    }
+  }
+  choose(shown.findIndex((e) => e.path === selected?.path));
+}
+function choose(i) {
+  $rows
+    .querySelector("[aria-selected=true]")
+    ?.setAttribute("aria-selected", "false");
+  selected = shown[i];
+  $rows.children[i]?.setAttribute("aria-selected", "true");
+  $("#detail").textContent =
+    selected?.path || here().dirs.at(-1) || "选中项目查看完整路径";
+  $("#detail").title = $("#detail").textContent;
+  $("#copyPath").hidden = !selected && !isDir();
+  $("#locate").disabled = !selected || selected.available === false;
+  $("#remove").disabled = !selected || isDir();
+}
+async function enter() {
+  if (!selected) return;
+  if (selected.dir) go({ ...here(), dirs: [...here().dirs, selected.path] });
+  else await promptFor("open");
+}
+$rows.onclick = (e) => {
+  const r = e.target.closest(".row");
+  choose(r ? +r.dataset.index : -1);
+};
+$rows.ondblclick = (e) => {
+  if (e.target.closest(".row")) enter();
+};
+$rows.onkeydown = (e) => {
+  if (e.key === "Enter") enter();
+  if (!e.altKey && ["ArrowDown", "ArrowUp"].includes(e.key)) {
+    e.preventDefault();
+    const i = Math.max(
+      0,
+      Math.min(
+        shown.length - 1,
+        shown.indexOf(selected) + (e.key === "ArrowDown" ? 1 : -1),
+      ),
+    );
+    choose(i);
+    $rows.children[i]?.scrollIntoView({ block: "nearest" });
+  }
+};
+search.oninput = render;
+$("#back").onclick = () => go(null, -1);
+$("#forward").onclick = () => go(null, 1);
+$("#up").onclick = parent;
+$("#refresh").onclick = () => load();
+$("#locate").onclick = () => api("locate", "", selected.path);
+$("#copyPath").onclick = () => copy($("#detail").textContent);
+async function copy(text) {
+  await navigator.clipboard.writeText(text);
+  notice("已复制到剪贴板");
+  setTimeout(() => {
+    if ($("#notice").textContent === "已复制到剪贴板") notice();
+  }, 2000);
+}
+function theme(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  $("#theme").innerHTML = glyph(dark ? "E706" : "E708");
+}
+theme(
+  localStorage.theme
+    ? localStorage.theme === "dark"
+    : matchMedia("(prefers-color-scheme:dark)").matches,
+);
+$("#theme").onclick = () => {
+  const dark = !document.documentElement.classList.contains("dark");
+  theme(dark);
+  localStorage.theme = dark ? "dark" : "light";
+};
+document.onkeydown = (e) => {
+  if (dlg.open) return;
+  const action = e.altKey
+    ? { ArrowLeft: "back", ArrowRight: "forward", ArrowUp: "up" }[e.key]
+    : e.key === "F5"
+      ? "refresh"
+      : null;
+  if (action) {
+    e.preventDefault();
+    $("#" + action).click();
+  }
+  if (e.ctrlKey && e.key === "f") {
+    e.preventDefault();
+    search.focus();
+  }
+};
+async function promptFor(mode) {
+  const path = selected?.path,
+    preview = $("#preview"),
+    ok = $("#ok");
+  const [title, intro, label] = {
+    ai: [
+      "让 AI 登记当前目录",
+      "让所选工具在项目根目录用 PowerShell 执行以下命令。每次执行只登记当前目录。",
+      "复制命令",
+    ],
+    add: ["添加工作目录", "选择使用这个目录的工具。", "选择文件夹"],
+    historyBtn: [
+      "导入历史目录",
+      "预览本机工具中的新增关联。已移除的引用会保持隐藏。",
+      "导入全部",
+    ],
+    remove: [
+      "移除目录引用",
+      "仅解除所选工具与目录的关联，原文件将保留。",
+      "移除引用",
+    ],
+    open: [
+      "打开文件",
+      "系统将通过默认程序打开此文件。请只打开可信文件。",
+      "打开",
+    ],
+  }[mode];
+  dlg.querySelector("h2").textContent = title;
+  $("#intro").textContent = intro;
+  ok.textContent = label;
+  select.hidden = ["historyBtn", "open"].includes(mode);
+  select.innerHTML = (mode === "remove" ? selected.tools : tools)
+    .map((t) => "<option>" + esc(t) + "</option>")
+    .join("");
+  if (here().tool && !select.hidden) select.value = here().tool;
+  preview.textContent = ["remove", "open"].includes(mode) ? path : "";
+  dlg.returnValue = "cancel";
+  ok.disabled = false;
+  select.onchange = null;
+  if (mode === "ai") {
+    select.onchange = async () => {
+      ok.disabled = true;
+      const t = select.value;
+      const command = await api("registerCommand", t);
+      if (t === select.value) {
+        preview.textContent = command;
+        ok.disabled = false;
+      }
+    };
+    await select.onchange();
+  }
+  if (mode === "historyBtn") {
+    const data = await api("preview");
+    preview.textContent =
+      (data.errors.length
+        ? "暂时无法读取 " + data.errors.join("、") + "\n"
+        : "") +
+      data.items.length +
+      " 条新关联\n" +
+      data.items.map((e) => e.tool + "  ·  " + e.path).join("\n");
+    ok.disabled = !data.items.length;
+  }
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok") return;
+    const t = select.value;
+    if (mode === "ai") return copy(preview.textContent);
+    if (mode === "open") return api("open", "", path);
+    if (mode === "add") {
+      const p = await api("pick");
+      if (!p) return;
+      await api("add", t, p);
+    } else if (mode === "remove") await api("remove", t, path);
+    else await api("import");
+    go(mode === "remove" ? here() : home);
+  };
+  dlg.showModal();
+}
+for (const mode of ["add", "ai", "historyBtn", "remove"])
+  $("#" + mode).onclick = () => promptFor(mode);
+load();
+setInterval(() => load(true), 5000);

@@ -1,0 +1,153 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use agenttree::{Result, index, key, list};
+use serde_json::{Value, json};
+use std::sync::Mutex;
+static PREVIEW: Mutex<Vec<agenttree::Entry>> = Mutex::new(Vec::new());
+use std::{
+    collections::HashSet,
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn checked(path: &Path) -> Result<PathBuf> {
+    let canonical = path.canonicalize()?;
+    for e in list(&index()?)? {
+        let root = Path::new(&e.path);
+        if path.starts_with(root) && root.canonicalize().is_ok_and(|r| canonical.starts_with(r)) {
+            return Ok(path.to_owned());
+        }
+    }
+    Err("路径超出已登记的工作目录，请先添加目录".into())
+}
+
+fn items(dir: &Path) -> Result<Value> {
+    let mut items = Vec::new();
+    let mut skipped = 0;
+    for entry in fs::read_dir(dir)? {
+        let Ok(entry) = entry else {
+            skipped += 1;
+            continue;
+        };
+        let Ok(name) = entry.file_name().into_string() else {
+            skipped += 1;
+            continue;
+        };
+        let p = entry.path();
+        let meta = entry.metadata().ok();
+        let time = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .map(|t| chrono::DateTime::<chrono::Utc>::from(t).timestamp_millis());
+        items.push(
+            json!({"name":name,"path":p,"dir":p.is_dir(),"time":time,"bytes":meta.map(|m|m.len())}),
+        );
+    }
+    Ok(json!({"items":items,"skipped":skipped}))
+}
+
+fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
+    let mut db = index()?;
+    match action {
+        "list" => {
+            let entries=list(&db)?.into_iter().map(|e|json!({"path":e.path,"tool":e.tool,"time":e.time,"available":Path::new(&e.path).is_dir()})).collect::<Vec<_>>();
+            Ok(json!(entries))
+        }
+        "registerCommand" => Ok(json!(format!(
+            "& '{}' register {}",
+            env::current_exe()?
+                .display()
+                .to_string()
+                .replace('\'', "''"),
+            tool
+        ))),
+        "pick" => Ok(json!(
+            rfd::FileDialog::new()
+                .set_title("选择工作目录")
+                .pick_folder()
+        )),
+        "add" | "remove" => {
+            agenttree::edit(&db, tool, path, action == "add")?;
+            Ok(Value::Null)
+        }
+        "import" => {
+            let mut preview = PREVIEW.lock().map_err(|_| "请重新预览")?;
+            agenttree::import(&mut db, &preview)?;
+            preview.clear();
+            Ok(Value::Null)
+        }
+        "preview" => {
+            let home = env::var_os("USERPROFILE").ok_or("无法定位用户目录")?;
+            let files = agenttree::sources(
+                Path::new(&home),
+                env::var_os("CODEX_HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(Into::into),
+            );
+            let mut errors = vec![];
+            let mut seen = HashSet::new();
+            for row in db
+                .prepare("SELECT tool,k FROM links")?
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            {
+                seen.insert(row?);
+            }
+            let mut entries = vec![];
+            for (source, file) in files {
+                match agenttree::read(source, &file) {
+                    Ok(rows) => entries.extend(rows),
+                    Err(_) => errors.push(source),
+                }
+            }
+            entries.sort_by_key(|e| std::cmp::Reverse(e.time));
+            entries.retain(|e| seen.insert((e.tool.clone(), key(&e.path))));
+            let candidates = entries
+                .iter()
+                .map(|e| json!({"path":e.path,"tool":e.tool}))
+                .collect::<Vec<_>>();
+            *PREVIEW.lock().map_err(|_| "请重新预览")? = entries;
+            Ok(json!({"items":candidates,"errors":errors}))
+        }
+        "browse" => items(&checked(Path::new(path))?),
+        "open" | "locate" => {
+            let p = checked(Path::new(path))?;
+            let mut cmd = Command::new(
+                PathBuf::from(env::var_os("SystemRoot").ok_or("找不到资源管理器")?)
+                    .join("explorer.exe"),
+            );
+            if action == "locate" {
+                cmd.arg("/select,");
+            }
+            cmd.arg(p).spawn()?;
+            Ok(Value::Null)
+        }
+        _ => Err("不支持的操作".into()),
+    }
+}
+
+#[tauri::command]
+async fn explorer(
+    action: String,
+    tool: String,
+    path: String,
+) -> std::result::Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run(&action, &tool, &path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn main() {
+    let args: Vec<_> = env::args().collect();
+    if args.get(1).is_some_and(|s| s == "register") {
+        if args.len() != 3 || agenttree::register(&args[2]).is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![explorer])
+        .run(tauri::generate_context!())
+        .expect("AgentTree 启动失败");
+}

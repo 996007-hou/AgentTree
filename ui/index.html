@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AgentTree</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <button id="back" title="后退 (Alt+←)">&#xE72B;</button
+      ><button id="forward" title="前进 (Alt+→)">&#xE72A;</button
+      ><button id="up" title="上一级 (Alt+↑)">&#xE74A;</button
+      ><button id="refresh" title="刷新 (F5)">&#xE72C;</button>
+      <div id="crumb"></div>
+      <label
+        ><i>&#xE721;</i
+        ><input
+          id="search"
+          type="search"
+          placeholder="搜索当前列表"
+          aria-label="搜索当前列表"
+      /></label>
+    </header>
+    <section id="bar">
+      <button id="add"><i>&#xE710;</i>添加目录</button>
+      <button id="ai"><i>&#xE756;</i>让 AI 登记</button>
+      <button id="historyBtn"><i>&#xE81C;</i>导入历史</button>
+      <b></b>
+      <button id="locate"><i>&#xE8DA;</i>定位原文件</button>
+      <button id="remove"><i>&#xE738;</i>移除引用</button>
+      <button id="theme" title="切换明暗主题"><i>&#xE708;</i></button>
+    </section>
+    <main>
+      <nav aria-label="目录树"></nav>
+      <article>
+        <div id="notice" role="alert" hidden></div>
+        <div id="columns"></div>
+        <div id="rows" role="listbox" aria-label="文件列表" tabindex="0"></div>
+        <div id="empty" hidden></div>
+      </article>
+    </main>
+    <footer>
+      <span id="count"></span><span id="detail"></span
+      ><button id="copyPath" title="复制完整路径"><i>&#xE8C8;</i></button>
+    </footer>
+    <dialog>
+      <form method="dialog">
+        <h2></h2>
+        <p id="intro"></p>
+        <select aria-label="选择 AI 工具"></select>
+        <div id="preview"></div>
+        <div id="actions">
+          <button value="cancel">取消</button
+          ><button id="ok" value="ok" class="primary">确定</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

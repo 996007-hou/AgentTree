@@ -1,0 +1,23 @@
+[package]
+name = "agenttree-desktop"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+agenttree = { path = ".." }
+tauri = { version = "2", features = [] }
+rusqlite = "0.37"
+serde_json = "1"
+rfd = {version = "=0.16.0", default-features = false}
+chrono = "0.4"
+
+[build-dependencies]
+tauri-build = "2"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+opt-level = 1

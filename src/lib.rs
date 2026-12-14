@@ -11,6 +11,43 @@ pub mod monitor;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub const TOOLS: [&str; 3] = ["Codex", "Antigravity", "WorkBuddy"];
 
+pub fn index() -> Result<Connection> {
+    use std::env;
+    let root = env::var_os("AGENTTREE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("AgentTree")))
+        .ok_or("请设置 AGENTTREE_HOME")?;
+    std::fs::create_dir_all(&root)?;
+    let c = Connection::open(root.join("index.sqlite"))?;
+    init(&c)?;
+    Ok(c)
+}
+
+pub fn register(tool: &str) -> Result<()> {
+    let tool = TOOLS
+        .into_iter()
+        .find(|t| t.eq_ignore_ascii_case(tool))
+        .ok_or("不支持的工具")?;
+    let path = std::env::current_dir()?;
+    let path = path.to_str().and_then(local_path).ok_or("仅支持本地目录")?;
+    let c = index()?;
+    let changed = c.execute(
+        "INSERT INTO links(tool,k,path,ms,playground) VALUES(?,?,?,?,0)
+    ON CONFLICT(tool,k) DO UPDATE SET ms=excluded.ms WHERE links.hidden=0",
+        params![
+            tool,
+            key(&path),
+            path,
+            chrono::Utc::now().timestamp_millis()
+        ],
+    )?;
+    if changed == 0 {
+        return Err("该引用已被用户移除，请由用户手动恢复".into());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub tool: String,

@@ -13,18 +13,10 @@ const HELP: &str = "AgentTree 0.1.1 · AI 工作目录
   import                   合并历史记录到本机索引
   list                     查看已导入的目录
   watch                    每 5 秒检查数据库变化，Ctrl+C 退出
+  register <工具>           登记当前目录，尊重已移除的引用
   add <工具> <绝对路径>     添加或恢复引用
   remove <工具> <绝对路径>  隐藏引用，保留原文件
 工具：Codex / Antigravity / WorkBuddy";
-
-fn index() -> Result<Connection> {
-    let root = env::var_os("AGENTTREE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("AgentTree")))
-        .ok_or("请设置 AGENTTREE_HOME")?;
-    std::fs::create_dir_all(&root)?;
-    Ok(Connection::open(root.join("index.sqlite"))?)
-}
 
 fn discover() -> Result<Vec<(&'static str, PathBuf)>> {
     let home = env::var_os("USERPROFILE")
@@ -71,6 +63,11 @@ fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("preview");
     match (cmd, args.len()) {
+        ("register", 2) => {
+            register(&args[1])?;
+            println!("当前目录已登记。");
+            return Ok(());
+        }
         ("help" | "-h" | "--help", 1) => {
             println!("{HELP}");
             return Ok(());
