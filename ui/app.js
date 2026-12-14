@@ -370,7 +370,7 @@ function render() {
   const analysis = !!here().analysis;
   $("#analysis").hidden = !analysis;
   $("article").classList.toggle("analyzing", analysis);
-  search.placeholder = analysis ? "筛选目录和大文件" : "搜索当前列表";
+    search.placeholder = analysis ? "筛选目录和文件排行" : "搜索当前列表";
   if (analysis) {
     selected = null;
     $("#gitBtn").disabled =

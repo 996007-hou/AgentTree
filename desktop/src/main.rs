@@ -9,7 +9,7 @@ static PREVIEW: Mutex<Vec<agenttree::Entry>> = Mutex::new(Vec::new());
 static USAGE: std::sync::LazyLock<Mutex<agenttree::usage::Cache>> =
     std::sync::LazyLock::new(Default::default);
 static ALL: std::sync::LazyLock<Mutex<agenttree::usage::Cache>> =
-    std::sync::LazyLock::new(Default::default);
+    std::sync::LazyLock::new(|| Mutex::new(agenttree::usage::Cache::tracking()));
 static PENDING: Mutex<Option<Value>> = Mutex::new(None);
 use std::{
     collections::HashSet,

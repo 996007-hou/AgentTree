@@ -1,5 +1,7 @@
 //! Windows metadata-only accounting. No file contents are read.
 mod batch;
+mod growth;
+use growth::{Baseline, Gains};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -122,6 +124,7 @@ impl Largest {
 
 #[derive(Default)]
 struct Group {
+    gains: Gains,
     files: HashMap<Identity, Size>,
     skipped: usize,
     links: usize,
@@ -129,15 +132,18 @@ struct Group {
     logical: Largest,
 }
 impl Group {
-    fn record(&mut self, p: &Path, id: Identity, size: Size) {
+    fn record(&mut self, p: &Path, id: Identity, size: Size, base: Option<&Baseline>) {
+        if let Some(base) = base {
+            self.gains.record(base, p, id, size);
+        }
         self.files.insert(id, size);
         self.disk.push(size.disk, id, p);
         self.logical.push(size.logical, id, p);
     }
     fn scan(root: &Path) -> Self {
-        Self::walk(root, true)
+        Self::walk(root, true, None)
     }
-    fn walk(root: &Path, batch_mode: bool) -> Self {
+    fn walk(root: &Path, batch_mode: bool, base: Option<&Baseline>) -> Self {
         let mut group = Self::default();
         let mut stack = vec![root.to_owned()];
         while let Some(p) = stack.pop() {
@@ -160,9 +166,9 @@ impl Group {
                             stack.push(e.path);
                         } else if let Some((id, size)) = e.value {
                             if group.files.get(&id).is_some_and(|old| *old != size) {
-                                return Self::walk(root, false);
+                                return Self::walk(root, false, base);
                             }
-                            group.record(&e.path, id, size);
+                            group.record(&e.path, id, size, base);
                         } else {
                             group.skipped += 1
                         }
@@ -180,7 +186,7 @@ impl Group {
                     }
                 }
             } else if let Some((id, size)) = measure(&p) {
-                group.record(&p, id, size);
+                group.record(&p, id, size, base);
             } else {
                 group.skipped += 1
             }
@@ -197,7 +203,7 @@ struct Snapshot {
     available: bool,
 }
 impl Snapshot {
-    fn scan(path: &Path, children: bool, watch: Option<Watch>) -> Self {
+    fn scan(path: &Path, children: bool, watch: Option<Watch>, base: Option<&Baseline>) -> Self {
         let mut groups = Vec::new();
         let mut skipped = 0;
         let available = path.is_dir();
@@ -214,7 +220,7 @@ impl Snapshot {
                 Err(_) => skipped += 1,
             }
         } else {
-            groups.push((path.to_owned(), Group::scan(path)))
+            groups.push((path.to_owned(), Group::walk(path, true, base)))
         }
         Self {
             watch,
@@ -228,10 +234,18 @@ impl Snapshot {
 
 #[derive(Default)]
 pub struct Cache {
+    track: bool,
+    base: Option<Baseline>,
     children: bool,
     sources: HashMap<PathBuf, Snapshot>,
 }
 impl Cache {
+    pub fn tracking() -> Self {
+        Self {
+            track: true,
+            ..Default::default()
+        }
+    }
     // Top-level paths are already filtered to the active tool and drive.
     pub fn poll(&mut self, paths: &[PathBuf], children: bool, force: bool) -> Option<Value> {
         if children != self.children {
@@ -239,6 +253,12 @@ impl Cache {
             self.children = children;
         }
         let active: HashSet<_> = paths.iter().collect();
+        if children
+            || active.len() != self.sources.len()
+            || self.sources.keys().any(|p| !active.contains(p))
+        {
+            self.base = None;
+        }
         let mut changed = force || active.len() != self.sources.len();
 
         self.sources.retain(|p, _| active.contains(p));
@@ -261,7 +281,7 @@ impl Cache {
             }
             // Arm before enumerating so changes during a long traversal trigger a follow-up.
             let watch = watch.or_else(|| Watch::new(p));
-            let fresh = Snapshot::scan(p, children, watch);
+            let fresh = Snapshot::scan(p, children, watch, self.base.as_ref());
             self.sources.insert(p.clone(), fresh);
             changed = true;
         }
@@ -294,13 +314,20 @@ impl Cache {
             for source in self.sources.values_mut() {
                 for (path, group) in &mut source.groups {
                     if conflicts.contains(path) {
-                        *group = Group::walk(path, false)
+                        *group = Group::walk(path, false, self.base.as_ref())
                     }
                 }
             }
         }
     }
-    fn report(&self) -> Value {
+    fn report(&mut self) -> Value {
+        if self.track && self.base.is_none() {
+            for snapshot in self.sources.values_mut() {
+                for (_, g) in &mut snapshot.groups {
+                    g.gains = Gains::default();
+                }
+            }
+        }
         let mut owners: HashMap<Identity, (Option<&PathBuf>, Size)> = HashMap::new();
         let mut rows = HashMap::new();
         let mut skipped = 0;
@@ -350,7 +377,14 @@ impl Cache {
                 .map(|(bytes, _, path)| json!({"path":path.to_string_lossy(),"bytes":bytes}))
                 .collect::<Vec<_>>()
         };
-        json!({"total":total.value(),"shared":shared.value(),"count":owners.len(),"skipped":skipped,"items":items,"unwatched":unwatched,
+        let mut growth = Value::Null;
+        if self.track && !self.children && skipped == links && !self.sources.is_empty() {
+            let base = self
+                .base
+                .get_or_insert_with(|| Baseline::new(&owners, total));
+            growth = base.compare(&self.sources, &owners, total);
+        }
+        json!({"growth":growth,"total":total.value(),"shared":shared.value(),"count":owners.len(),"skipped":skipped,"items":items,"unwatched":unwatched,
             "incomplete":skipped>links,"largest":{"disk":top(disk),"logical":top(logical)}})
     }
 }

@@ -1,5 +1,6 @@
 // Shares the explorer's current report, selection scope and units.
 let period = 1;
+let growthRoot = "";
 const periodLabels = ["今日", "近 7 天", "近 30 天"];
 const deltaText = (n) =>
   n === 0 ? "无变化" : (n > 0 ? "+" : "−") + size(Math.abs(n));
@@ -36,6 +37,7 @@ function renderAnalysis() {
    <section><h3>占用趋势 <small>${periodLabels[period]}</small></h3><div id="trend"></div></section>
  </div>
  <div class="context">${info}${stats.skipped ? " · " + stats.skipped + " 项未计入" : ""} · 不代表整盘剩余空间</div>
+ <section id="fileGrowth" class="lower"></section>
  <div class="two lower">
    <section><h3>目录增长排行 <small>含共享文件</small></h3><div id="growth"></div></section>
    <section><h3>大文件 <small>前 10 项 · 点击定位</small></h3><div id="largest"></div></section>
@@ -62,6 +64,7 @@ function renderAnalysis() {
   );
   drawTrend(points, valid);
   drawMap();
+  drawFileGrowth(match);
   const ranking = stats.items
     .filter(match)
     .map((item) => {
@@ -95,12 +98,27 @@ function renderAnalysis() {
           stamp(first.ms);
     const amount =
       delta === null ? (isNew ? "新增目录" : "暂无历史") : deltaText(delta);
+    const row = document.createElement("div");
+    growth.append(row);
     const b = button(
-      growth,
+      row,
       `<span>${esc(name(item.path))}<small>${note}</small></span><strong class="${delta > 0 ? "increase" : delta < 0 ? "decrease" : ""}">${amount}</strong>`,
       () => drill(item.path),
     );
     b.title = item.path;
+    if (stats.growth) {
+      const focus = button(
+        row,
+        "文件增长",
+        () => {
+          growthRoot = item.path;
+          drawFileGrowth(match);
+          $("#fileGrowth").scrollIntoView({ block: "nearest" });
+        },
+        "focusGrowth",
+      );
+      focus.title = "查看本次运行以来该目录的文件增长";
+    }
   }
   const largest = $("#largest");
   for (const file of stats.largest[metric].filter(match)) {
@@ -116,6 +134,62 @@ function renderAnalysis() {
     if (!div.children.length)
       div.textContent = q ? "没有匹配的项目" : "暂无文件";
   area.scrollTop = scroll;
+}
+function drawFileGrowth(match) {
+  const box = $("#fileGrowth"),
+    data = stats.growth;
+  if (!data) {
+    box.innerHTML =
+      "<h3>文件增长</h3><small>目录统计不完整，等待下一次完整扫描。</small>";
+    return;
+  }
+  if (!Object.hasOwn(data.roots, growthRoot)) growthRoot = "";
+  const plus = data.added[metric],
+    minus = data.removed[metric];
+  box.innerHTML = `<h3>文件增长 <small>本次运行 · 自 ${stamp(data.at)} 起 · 前 10 项</small>
+    <select id="growthRoot" aria-label="筛选文件增长目录"><option value="">全部工作目录</option></select></h3>
+    <div class="growthTotals">全部目录
+      <span class="increase">增加 ${size(plus)}</span>
+      <span class="decrease">减少 ${size(minus)}</span>
+      <span>净变化 ${deltaText(plus - minus)}</span></div>
+    <div id="changedFiles"></div>`;
+  const roots = $("#growthRoot");
+  for (const path of Object.keys(data.roots).sort()) {
+    roots.add(new Option(path, path));
+  }
+  roots.value = growthRoot;
+  roots.onchange = () => {
+    growthRoot = roots.value;
+    drawFileGrowth(match);
+  };
+  const files = (data.roots[growthRoot] || data.top)[metric];
+  const list = $("#changedFiles");
+  for (const f of files.filter(match)) {
+    const path = f.path;
+    const note =
+      (f.before === null ? "新出现" : size(f.before)) +
+      " → " +
+      size((f.before || 0) + f.bytes);
+    const b = button(
+      list,
+      `<span>${esc(name(path))}<small>${esc(path.slice(0, path.lastIndexOf("\\")))}</small></span>
+      <small>${note}</small>
+      <span class="growthBar"><span style="width:${(100 * f.bytes) / files[0].bytes}%"></span></span>
+      <strong class="increase">${deltaText(f.bytes)}</strong>${glyph("E8DA")}`,
+      async () => {
+        try {
+          await api("locate", "", path);
+        } catch {
+          notice("文件已移动或无法访问，请刷新后重试。");
+        }
+      },
+    );
+    b.title = "在资源管理器中定位 " + path;
+  }
+  if (!list.children.length)
+    list.textContent = files.length
+      ? "前 10 项中没有匹配的文件"
+      : "从起算时间至今，所选范围内没有占用增加的文件。";
 }
 function drill(path) {
   go({ ...home, dirs: [path] });
