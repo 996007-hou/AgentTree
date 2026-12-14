@@ -1,0 +1,7 @@
+/2026-12-14-AI-Explorer.md
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+.env
+.env.*
