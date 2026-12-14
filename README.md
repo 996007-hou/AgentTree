@@ -2,7 +2,7 @@
 
 **在一个窗口里查看 AI 最近在哪些目录工作，以及哪些目录正在占用更多磁盘空间。**
 
-AgentTree 是一款计划开源的 Windows AI 工作目录查看器。首批计划支持 Codex、Antigravity 和 WorkBuddy。
+AgentTree 是一款采用 [MIT 许可证](LICENSE) 的开源 Windows AI 工作目录查看器。支持 Codex、Antigravity 和 WorkBuddy。
 
 当前为 **v0.9 Windows 桌面预览版**。支持工具检测、工作目录浏览、可选自动登记、历史导入、文件变更监听、磁盘总览、文件增长排行、空间分析、托盘运行和只读 Git 视图。详见 [开发计划与验收标准](ROADMAP.md)。
 
@@ -155,4 +155,4 @@ $app = ".\target\release\agenttree.exe"
 
 ## 项目状态
 
-核心程序使用 Rust 与 SQLite。桌面版使用 Tauri 2 和本地 HTML、CSS、JavaScript，无需 Node.js 即可构建。运行 `cargo test --locked` 执行核心隔离测试。开源许可证尚未最终确定。欢迎通过 Issues 反馈使用场景，请先隐去私人路径、账号和会话信息。
+核心程序使用 Rust 与 SQLite。桌面版使用 Tauri 2 和本地 HTML、CSS、JavaScript，无需 Node.js 即可构建。运行 `cargo test --locked` 执行核心隔离测试。第三方依赖遵循各自许可证。欢迎通过 Issues 反馈使用场景，请先隐去私人路径、账号和会话信息。
