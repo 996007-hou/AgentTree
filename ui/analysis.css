@@ -1,0 +1,167 @@
+.analyzing > :is(#columns, #empty, #usage, #rows) {
+  display: none;
+}
+#analysis {
+  overflow: auto;
+  padding: 16px 12px 24px;
+  min-height: 0;
+}
+.analysisTitle,
+.summaryLine,
+#trend > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.analysisTitle h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.summaryLine {
+  padding: 12px 0 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--sub);
+  flex-wrap: wrap;
+}
+.summaryLine strong {
+  font: 600 25px "Segoe UI";
+  color: var(--ink);
+}
+#net {
+  color: var(--accent);
+}
+.two {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 24px;
+}
+#analysis h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 15px;
+  margin: 15px 0 10px;
+}
+#analysis small,
+.context,
+#trend {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 400;
+}
+#treemap,
+#trend {
+  height: 184px;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#treemap button {
+  position: absolute;
+  border: 1px solid var(--bg);
+  color: white;
+  overflow: hidden;
+  border-radius: 4px;
+  opacity: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 0;
+  font-size: 12px;
+  text-indent: 8px;
+}
+#treemap button:enabled:hover {
+  filter: brightness(1.12);
+}
+#treemap button:focus-visible {
+  outline-color: white;
+  outline-offset: -4px;
+}
+#treemap span {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: calc(100% - 6px);
+  font-weight: 600;
+  font-size: 13px;
+}
+#trend {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+#trend svg {
+  width: 100%;
+  height: 123px;
+  color: var(--accent);
+}
+#trend > div {
+  justify-content: space-between;
+}
+.context {
+  padding: 10px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.lower button {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 7px;
+  gap: 10px;
+}
+.lower button span,
+.lower small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.lower small {
+  margin-top: 2px;
+}
+.lower strong {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sub);
+}
+.lower button i {
+  color: var(--accent);
+}
+.lower .increase {
+  color: #af470c;
+}
+.lower .decrease {
+  color: #08796a;
+}
+.dark .increase {
+  color: #ffb581;
+}
+.dark .decrease {
+  color: #6ce4c9;
+}
+@media (max-width: 960px) {
+  .two {
+    gap: 14px;
+  }
+  #analysis {
+    padding: 12px 3px;
+  }
+  .summaryLine {
+    gap: 6px;
+  }
+  .summaryLine strong {
+    font-size: 20px;
+  }
+  .summaryLine .metrics button {
+    padding: 4px 7px;
+  }
+  .lower button {
+    font-size: 13px;
+    gap: 5px;
+  }
+}

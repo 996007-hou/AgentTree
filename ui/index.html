@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>AgentTree</title>
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="analysis.css" />
+    <script src="analysis.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -36,6 +38,7 @@
       <nav aria-label="目录树"></nav>
       <article>
         <div id="notice" role="alert" hidden></div>
+        <section id="analysis" hidden aria-label="空间分析"></section>
         <section id="usage" hidden aria-label="空间分布">
           <div class="summary">
             <button id="fold" aria-expanded="true" title="展开或折叠空间分布">

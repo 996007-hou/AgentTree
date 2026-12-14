@@ -56,8 +56,14 @@ function tree() {
       new Set(links.map((l) => l.path.toLowerCase())).size +
       "</small>",
     () => go(home),
-    !v.tool ? "on" : "",
+    !v.tool && !v.analysis ? "on" : "",
   );
+  button(
+    nav,
+    glyph("E9D2") + "空间分析",
+    () => go({ ...home, analysis: true }),
+    v.analysis ? "on" : "",
+  ).id = "analyze";
   nav.append(document.createElement("hr"));
   tools.forEach((t, i) => {
     const group = document.createElement("div");
@@ -110,6 +116,7 @@ function crumbs() {
     button(bar, esc(text), () => go(dest));
   };
   add("全部工作目录", home);
+  if (v.analysis) add("空间分析", v);
   if (v.tool) add(v.tool, { ...home, tool: v.tool });
   if (v.drive) add(v.drive + " 盘", { ...v, dirs: [] });
   v.dirs.forEach((p, i) =>
@@ -118,7 +125,7 @@ function crumbs() {
   bar.scrollLeft = bar.scrollWidth;
   $("#back").disabled = !cursor;
   $("#forward").disabled = cursor === stack.length - 1;
-  $("#up").disabled = !v.tool && !isDir();
+  $("#up").disabled = !v.tool && !isDir() && !v.analysis;
 }
 function go(dest, offset = 0) {
   if (offset) cursor += offset;
@@ -126,6 +133,7 @@ function go(dest, offset = 0) {
     stack.splice(++cursor, Infinity, dest);
   }
   selected = null;
+  $("#analysis").scrollTop = 0;
   search.value = "";
   order = isDir() ? "name" : "time";
   sign = isDir() ? 1 : -1;
@@ -150,7 +158,7 @@ async function load(poll = false) {
     tree();
     crumbs();
     render();
-    $("#empty").hidden = false;
+    $("#empty").hidden = !!here().analysis;
     $("#empty").textContent = "正在读取…";
   }
   try {
@@ -359,6 +367,22 @@ $("#fold").onclick = () => {
   chart();
 };
 function render() {
+  const analysis = !!here().analysis;
+  $("#analysis").hidden = !analysis;
+  $("article").classList.toggle("analyzing", analysis);
+  search.placeholder = analysis ? "筛选目录和大文件" : "搜索当前列表";
+  if (analysis) {
+    selected = null;
+    $("#locate").disabled =
+      $("#remove").disabled =
+      $("#copyPath").hidden =
+        true;
+    $("#count").textContent = roots().length + " 个目录";
+    $("#detail").textContent = "仅统计已登记的工作目录";
+    $("#detail").title = "";
+    renderAnalysis();
+    return;
+  }
   chart();
   const dir = isDir(),
     cols = $("#columns");

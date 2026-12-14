@@ -1,7 +1,7 @@
 //! Windows metadata-only accounting. No file contents are read.
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     os::windows::{
         ffi::OsStrExt,
@@ -101,10 +101,31 @@ impl Watch {
     }
 }
 
+// Keep only the largest candidates per root. Full file paths never enter SQLite.
+#[derive(Default)]
+struct Largest(BTreeSet<(u64, Identity, PathBuf)>);
+impl Largest {
+    fn push(&mut self, bytes: u64, id: Identity, path: &Path) {
+        if self.0.len() == 10 && self.0.first().unwrap().0 >= bytes {
+            return;
+        }
+        if self.0.iter().any(|(_, k, _)| *k == id) {
+            return;
+        }
+        self.0.insert((bytes, id, path.to_owned()));
+        if self.0.len() > 10 {
+            self.0.pop_first();
+        }
+    }
+}
+
 #[derive(Default)]
 struct Group {
     files: HashMap<Identity, Size>,
     skipped: usize,
+    links: usize,
+    disk: Largest,
+    logical: Largest,
 }
 impl Group {
     fn scan(root: &Path) -> Self {
@@ -117,6 +138,7 @@ impl Group {
             };
             if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                 group.skipped += 1;
+                group.links += 1;
                 continue;
             }
             if meta.is_dir() {
@@ -132,6 +154,8 @@ impl Group {
                 }
             } else if let Some((id, size)) = measure(&p) {
                 group.files.insert(id, size);
+                group.disk.push(size.disk, id, &p);
+                group.logical.push(size.logical, id, &p);
             } else {
                 group.skipped += 1
             }
@@ -232,8 +256,15 @@ impl Cache {
         if !resized.is_empty() {
             for source in self.sources.values_mut() {
                 for (id, size) in &resized {
-                    if let Some(old) = source.groups[0].1.files.get_mut(id) {
-                        *old = *size;
+                    if source.groups[0]
+                        .1
+                        .files
+                        .get(id)
+                        .is_some_and(|old| old != size)
+                    {
+                        let (path, group) = &mut source.groups[0];
+                        *group = Group::scan(path);
+                        break;
                     }
                 }
             }
@@ -245,12 +276,20 @@ impl Cache {
         let mut rows = HashMap::new();
         let mut skipped = 0;
         let mut unwatched = 0;
+        let mut links = 0;
+        let (mut disk, mut logical) = (Largest::default(), Largest::default());
         for source in self.sources.values() {
             skipped += source.skipped;
             unwatched += usize::from(source.watch.is_none());
             for (path, group) in &source.groups {
                 let mut sum = Size::default();
                 skipped += group.skipped;
+                links += group.links;
+                for (target, source) in [(&mut disk, &group.disk), (&mut logical, &group.logical)] {
+                    for (bytes, id, path) in &source.0 {
+                        target.push(*bytes, *id, path)
+                    }
+                }
                 for (&id, &size) in &group.files {
                     sum.add(size);
                     owners
@@ -274,6 +313,15 @@ impl Cache {
         let items=rows.into_iter().map(|(p,(size,exclusive,missing))|{
             json!({"path":p.to_string_lossy(),"size":size.value(),"exclusive":exclusive.value(),"skipped":missing})
         }).collect::<Vec<_>>();
-        json!({"total":total.value(),"shared":shared.value(),"count":owners.len(),"skipped":skipped,"items":items,"unwatched":unwatched})
+        let top = |files: Largest| {
+            files
+                .0
+                .into_iter()
+                .rev()
+                .map(|(bytes, _, path)| json!({"path":path.to_string_lossy(),"bytes":bytes}))
+                .collect::<Vec<_>>()
+        };
+        json!({"total":total.value(),"shared":shared.value(),"count":owners.len(),"skipped":skipped,"items":items,"unwatched":unwatched,
+            "incomplete":skipped>links,"largest":{"disk":top(disk),"logical":top(logical)}})
     }
 }

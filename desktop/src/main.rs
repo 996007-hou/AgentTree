@@ -70,11 +70,19 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                     .map(|e| PathBuf::from(e.path))
                     .collect()
             };
-            Ok(USAGE
+            let mut report = USAGE
                 .lock()
                 .map_err(|_| "请重启以恢复统计")?
                 .poll(&paths, children, action == "rescan")
-                .unwrap_or(Value::Null))
+                .unwrap_or(Value::Null);
+            if path.is_empty() && tool.is_empty() && !report.is_null() {
+                report["history"] = agenttree::history::capture(
+                    &mut db,
+                    &report,
+                    chrono::Utc::now().timestamp_millis(),
+                )?;
+            }
+            Ok(report)
         }
         "list" => {
             let entries=list(&db)?.into_iter().map(|e|json!({"path":e.path,"tool":e.tool,"time":e.time,"available":Path::new(&e.path).is_dir()})).collect::<Vec<_>>();
