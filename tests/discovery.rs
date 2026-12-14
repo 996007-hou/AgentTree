@@ -5,6 +5,45 @@ use tempfile::tempdir;
 use url::Url;
 
 #[test]
+fn sidebar_projects_exclude_history_and_merge_shared_roots() -> Result<()> {
+    let home = tempdir()?;
+    let custom = home.path().join("custom");
+    fs::create_dir(&custom)?;
+    let c = Connection::open(custom.join("state_5.sqlite"))?;
+    c.execute_batch(
+        "CREATE TABLE projects(id TEXT,position INTEGER);
+        CREATE TABLE project_roots(project_id TEXT,position INTEGER,path TEXT);
+        CREATE TABLE threads(cwd TEXT,updated_at INTEGER);
+        INSERT INTO projects VALUES('a',0),('b',1);",
+    )?;
+    let first = home.path().join("visible");
+    let missing = home.path().join("unavailable");
+    fs::create_dir(&first)?;
+    let p = first.to_str().unwrap();
+    c.execute(
+        "INSERT INTO project_roots VALUES('a',0,?1),('a',1,?2),('b',0,?1)",
+        [p, missing.to_str().unwrap()],
+    )?;
+    c.execute(
+        "INSERT INTO threads VALUES(?1,1),(?1,7),(?2,8)",
+        [p, home.path().to_str().unwrap()],
+    )?;
+    let entries = codex_projects(home.path(), Some(custom))?;
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].path, p);
+    assert_eq!(entries[0].time, Some(7000));
+    assert_eq!(entries[1].path, missing.to_str().unwrap());
+    assert_eq!(entries[1].time, None);
+    let mut db = Connection::open_in_memory()?;
+    init(&db)?;
+    import(&mut db, &entries)?;
+    edit(&db, "Codex", p, false)?;
+    import(&mut db, &entries)?;
+    assert_eq!(list(&db)?, vec![entries[1].clone()]);
+    Ok(())
+}
+
+#[test]
 fn diagnostics_isolate_bad_databases_and_missing_timestamps() -> Result<()> {
     let home = tempdir()?;
     let invalid = home.path().join("wrong.db");

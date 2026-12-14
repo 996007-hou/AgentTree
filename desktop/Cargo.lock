@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "agenttree-desktop"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "agenttree",
  "chrono",

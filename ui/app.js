@@ -665,11 +665,6 @@ async function promptFor(mode) {
       "复制命令",
     ],
     add: ["添加工作目录", "选择使用这个目录的工具。", "选择文件夹"],
-    historyBtn: [
-      "导入历史目录",
-      "预览本机工具中的新增关联。已移除的引用会保持隐藏。",
-      "导入全部",
-    ],
     remove: [
       "移除目录引用",
       "仅解除所选工具与目录的关联，原文件将保留。",
@@ -684,7 +679,7 @@ async function promptFor(mode) {
   dlg.querySelector("h2").textContent = title;
   $("#intro").textContent = intro;
   ok.textContent = label;
-  select.hidden = ["historyBtn", "open"].includes(mode);
+  select.hidden = mode === "open";
   select.innerHTML = (mode === "remove" ? selected.tools : tools)
     .map((t) => "<option>" + esc(t) + "</option>")
     .join("");
@@ -705,17 +700,6 @@ async function promptFor(mode) {
     };
     await select.onchange();
   }
-  if (mode === "historyBtn") {
-    const data = await api("preview");
-    preview.textContent =
-      (data.errors.length
-        ? "暂时无法读取 " + data.errors.join("、") + "\n"
-        : "") +
-      data.items.length +
-      " 条新关联\n" +
-      data.items.map((e) => e.tool + "  ·  " + e.path).join("\n");
-    ok.disabled = !data.items.length;
-  }
   dlg.onclose = async () => {
     if (dlg.returnValue !== "ok") return;
     const t = select.value;
@@ -726,12 +710,11 @@ async function promptFor(mode) {
       if (!p) return;
       await api("add", t, p);
     } else if (mode === "remove") await api("remove", t, path);
-    else await api("import");
     go(mode === "remove" ? here() : home);
   };
   dlg.showModal();
 }
-for (const mode of ["add", "ai", "historyBtn", "remove"])
+for (const mode of ["add", "ai", "remove"])
   $("#" + mode).onclick = () => promptFor(mode);
 load();
 setInterval(() => load(true), 1500);

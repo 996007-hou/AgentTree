@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="disks.css" />
     <script src="disks.js" defer></script>
     <script src="app.js" defer></script>
+    <script src="import.js" defer></script>
     <script src="settings.js" defer></script>
     <link rel="stylesheet" href="git.css" />
     <script src="git.js" defer></script>
@@ -93,6 +94,29 @@
           ><button id="ok" value="ok" class="primary">确定</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="historyPicker" aria-labelledby="historyTitle">
+      <h2 id="historyTitle">导入历史目录</h2>
+      <button type="button" id="sidebarOnly" hidden aria-pressed="false">
+        仅看 Codex 左侧项目
+      </button>
+      <p>勾选要加入首页的目录，再点击「导入所选」。已移除的关联保持隐藏。</p>
+      <input
+        id="historySearch"
+        type="search"
+        placeholder="按目录、路径或工具筛选"
+        aria-label="筛选历史目录"
+      />
+      <div id="historyTools">
+        <label><input type="checkbox" id="historyAll" />全选当前结果</label
+        ><span id="historyCount" aria-live="polite"></span>
+      </div>
+      <div id="historyList"></div>
+      <div id="historyError" role="alert"></div>
+      <div id="historyActions">
+        <button id="historyCancel">取消</button
+        ><button id="historySave" class="primary" disabled>导入所选</button>
+      </div>
     </dialog>
     <dialog id="settings" aria-labelledby="settingsTitle">
       <form>
@@ -184,7 +208,10 @@
             </div>
           </section>
           <section id="sources" hidden>
-              <div class="pref"><strong>WebView2 运行时</strong><small id="runtimeVersion"></small></div>
+            <div class="pref">
+              <strong>WebView2 运行时</strong
+              ><small id="runtimeVersion"></small>
+            </div>
             <h3>本地会话库</h3>
             <p>
               检查三款工具能否提供工作目录和更新时间。只读取会话元数据，结果仅显示数量，不导入历史，也不更改

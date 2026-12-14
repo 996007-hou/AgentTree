@@ -678,3 +678,90 @@ select {
     max-width: 65px;
   }
 }
+#historyPicker {
+  width: 660px;
+}
+#sidebarOnly {
+  align-self: flex-start;
+  color: var(--accent);
+  margin: 0 0 6px;
+}
+#sidebarOnly[aria-pressed="true"] {
+  background: var(--active);
+}
+#historyPicker[open] {
+  display: flex;
+  flex-direction: column;
+}
+#historyPicker h2 {
+  margin: 4px 0;
+}
+#historySearch {
+  border: 1px solid var(--line);
+  border-bottom-color: var(--sub);
+  border-radius: 5px;
+  padding: 8px;
+  flex: none;
+}
+#historySearch:focus {
+  border-bottom-color: var(--accent);
+}
+#historyTools,
+#historyActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+#historyTools {
+  font-size: 13px;
+  color: var(--sub);
+  margin-bottom: 8px;
+}
+#historyPicker label {
+  gap: 10px;
+  min-height: 30px;
+  width: auto;
+  border: none;
+  padding: 4px 8px;
+  height: auto;
+  color: var(--ink);
+  cursor: pointer;
+}
+#historyPicker label:hover {
+  background: var(--hover);
+}
+#historyPicker input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  appearance: auto;
+  outline: revert;
+}
+#historyList {
+  border-block: 1px solid var(--line);
+  max-height: 45vh;
+  overflow: auto;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+#historyList label {
+  padding: 9px;
+}
+#historyList label:has(:checked) {
+  background: var(--active);
+}
+#historyList small {
+  display: block;
+  margin-top: 3px;
+  color: var(--sub);
+}
+#historyError {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+#historyActions {
+  justify-content: flex-end;
+}

@@ -127,7 +127,7 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             Ok(json!(entries))
         }
         "registerCommand" => Ok(json!(format!(
-            "& '{}' register {}",
+            "$p = Start-Process -FilePath '{}' -ArgumentList 'register','{}' -WorkingDirectory (Get-Location).Path -WindowStyle Hidden -Wait -PassThru; if ($p.ExitCode -ne 0) {{ throw '登记失败。请检查索引写入权限，或在 AgentTree 中手动添加目录。' }}; Write-Output ('已登记 ' + (Get-Location).Path)",
             env::current_exe()?
                 .display()
                 .to_string()
@@ -144,10 +144,29 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             Ok(Value::Null)
         }
         "import" => {
+            let selected: HashSet<(String, String)> = serde_json::from_str(path)?;
             let mut preview = PREVIEW.lock().map_err(|_| "请重新预览")?;
-            agenttree::import(&mut db, &preview)?;
+            let entries: Vec<_> = preview
+                .iter()
+                .filter(|e| selected.contains(&(e.tool.clone(), e.path.clone())))
+                .cloned()
+                .collect();
+            if entries.is_empty() || entries.len() != selected.len() {
+                return Err("所选条目已失效，请关闭后重新预览。".into());
+            }
+            agenttree::import(&mut db, &entries)?;
+            let visible = list(&db)?;
+            let count = visible
+                .iter()
+                .filter(|e| selected.contains(&(e.tool.clone(), e.path.clone())))
+                .count();
+            let roots = visible
+                .iter()
+                .map(|e| key(&e.path))
+                .collect::<HashSet<_>>()
+                .len();
             preview.clear();
-            Ok(Value::Null)
+            Ok(json!({"visible":count,"roots":roots}))
         }
         "preview" | "diagnose" => {
             let home = env::var_os("USERPROFILE").ok_or("无法定位用户目录")?;
@@ -168,7 +187,9 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             {
                 seen.insert(row?);
             }
-            let mut entries = vec![];
+            let projects = sidebar_projects().unwrap_or_default();
+            let project_keys: HashSet<_> = projects.iter().map(|e| key(&e.path)).collect();
+            let mut entries = projects;
             for (source, file) in files {
                 match agenttree::read(source, &file) {
                     Ok(rows) => entries.extend(rows),
@@ -179,7 +200,7 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             entries.retain(|e| seen.insert((e.tool.clone(), key(&e.path))));
             let candidates = entries
                 .iter()
-                .map(|e| json!({"path":e.path,"tool":e.tool}))
+                .map(|e| json!({"path":e.path,"tool":e.tool,"project":e.tool=="Codex"&&project_keys.contains(&key(&e.path))}))
                 .collect::<Vec<_>>();
             *PREVIEW.lock().map_err(|_| "请重新预览")? = entries;
             Ok(json!({"items":candidates,"errors":errors}))
@@ -246,8 +267,26 @@ fn startup_error(message: &str) -> ! {
     std::process::exit(1)
 }
 
+fn sidebar_projects() -> Result<Vec<agenttree::Entry>> {
+    let home = env::var_os("USERPROFILE").ok_or("无法定位用户目录")?;
+    agenttree::codex_projects(
+        Path::new(&home),
+        env::var_os("CODEX_HOME")
+            .filter(|v| !v.is_empty())
+            .map(Into::into),
+    )
+}
+
 fn main() {
     let args: Vec<_> = env::args().collect();
+    if args.get(1).is_some_and(|s| s == "import-codex-projects") {
+        let result =
+            sidebar_projects().and_then(|entries| agenttree::import(&mut index()?, &entries));
+        if result.is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
     if args.get(1).is_some_and(|s| s == "register") {
         if args.len() != 3 || agenttree::register(&args[2]).is_err() {
             std::process::exit(1)

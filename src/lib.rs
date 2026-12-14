@@ -171,6 +171,47 @@ pub fn read(tool: &str, path: &Path) -> Result<Vec<Entry>> {
     query(tool, &open_source(path)?)
 }
 
+/// Sidebar membership is independent of thread history. Keep missing paths
+/// visible so a temporarily unavailable project can come back online.
+pub fn codex_projects(home: &Path, custom: Option<PathBuf>) -> Result<Vec<Entry>> {
+    let root = custom.unwrap_or_else(|| home.join(".codex"));
+    let file = sources(home, Some(root.clone()))
+        .into_iter()
+        .filter(|(t, p)| *t == "Codex" && p.parent() == Some(root.as_path()))
+        .max_by_key(|(_, p)| {
+            p.file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.strip_prefix("state_"))
+                .and_then(|s| s.parse::<u32>().ok())
+        })
+        .ok_or("未找到 Codex 项目库")?
+        .1;
+    let c = open_source(&file)?;
+    let mut times = std::collections::HashMap::new();
+    for entry in query("Codex", &c)? {
+        if let Some(t) = entry.time {
+            let latest = times.entry(key(&entry.path)).or_insert(t);
+            *latest = (*latest).max(t);
+        }
+    }
+    let mut stmt=c.prepare("SELECT r.path FROM projects p JOIN project_roots r ON p.id=r.project_id ORDER BY p.position,r.position")?;
+    let mut seen = BTreeSet::new();
+    let mut entries = vec![];
+    for raw in stmt.query_map([], |row| row.get::<_, String>(0))? {
+        if let Some(path) = local_path(&raw?)
+            && seen.insert(key(&path))
+        {
+            entries.push(Entry {
+                tool: "Codex".into(),
+                time: times.get(&key(&path)).copied(),
+                path,
+                playground: false,
+            });
+        }
+    }
+    Ok(entries)
+}
+
 fn open_source(path: &Path) -> Result<Connection> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     c.busy_timeout(Duration::from_millis(600))?;
