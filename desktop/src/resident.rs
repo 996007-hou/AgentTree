@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicBool, AtomicI64, Ordering::SeqCst},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tauri::{
     AppHandle, Manager, WebviewWindowBuilder,
@@ -24,8 +24,6 @@ use winreg::{
 static PREFS: LazyLock<Mutex<Preferences>> = LazyLock::new(Default::default);
 static PARKED: AtomicBool = AtomicBool::new(false);
 static ALERT: Mutex<Option<u64>> = Mutex::new(None);
-static LAST: Mutex<Option<Instant>> = Mutex::new(None);
-static ERROR: Mutex<Option<String>> = Mutex::new(None);
 static OPENING: AtomicBool = AtomicBool::new(false);
 static SINCE: AtomicI64 = AtomicI64::new(0);
 static DISCOVERY_ERROR: Mutex<Option<String>> = Mutex::new(None);
@@ -73,6 +71,9 @@ pub fn settings(change: Option<&str>) -> Result<Value> {
         let mut db = index()?;
         let tx = db.transaction()?;
         next.save(&tx)?;
+        if let Some(on) = input["recordMemory"].as_bool() {
+            agenttree::pressure::set_enabled(&tx, on)?;
+        }
         let since = match (input["automatic"].as_bool(), SINCE.load(SeqCst)) {
             (Some(false), _) => 0,
             (Some(true), 0) => chrono::Utc::now().timestamp_millis(),
@@ -90,18 +91,17 @@ pub fn settings(change: Option<&str>) -> Result<Value> {
         }
         if next.threshold_mb != prefs.threshold_mb {
             *ALERT.lock().unwrap() = None;
-            *LAST.lock().unwrap() = None;
         }
         *prefs = next;
         SINCE.store(since, SeqCst);
     }
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"webview":tauri::webview_version().ok(),"automatic":SINCE.load(SeqCst)>0,"tray":prefs.tray,"threshold":prefs.threshold_mb,"interval":prefs.interval,"startup":autostart(None).unwrap_or(false),"canStart":initial.is_ok()}),
+        json!({"recordMemory":agenttree::pressure::enabled(&index()?)?,"version":env!("CARGO_PKG_VERSION"),"webview":tauri::webview_version().ok(),"automatic":SINCE.load(SeqCst)>0,"tray":prefs.tray,"threshold":prefs.threshold_mb,"interval":prefs.interval,"startup":autostart(None).unwrap_or(false),"canStart":initial.is_ok()}),
     )
 }
 
 pub fn status() -> Value {
-    json!({"bytes":*ALERT.lock().unwrap(),"error":ERROR.lock().unwrap().clone(),"discovery":DISCOVERY_ERROR.lock().unwrap().clone(),"automatic":SINCE.load(SeqCst)>0})
+    json!({"bytes":*ALERT.lock().unwrap(),"discovery":DISCOVERY_ERROR.lock().unwrap().clone(),"automatic":SINCE.load(SeqCst)>0})
 }
 
 fn discover() {
@@ -124,11 +124,7 @@ fn discover() {
                         .map(Into::into),
                 );
                 let mut db = index()?;
-                let report = monitor.poll_since(&mut db, &files, Some(since))?;
-                if report.scanned > 0 {
-                    *LAST.lock().unwrap() = None;
-                }
-                Ok(report)
+                monitor.poll_since(&mut db, &files, Some(since))
             })();
             match result {
                 Ok(_) => *DISCOVERY_ERROR.lock().unwrap() = monitor.failure(),
@@ -147,8 +143,6 @@ fn discover() {
 pub fn sampled(report: &Value) {
     let threshold = PREFS.lock().unwrap().threshold_mb;
     *ALERT.lock().unwrap() = growth(report, threshold);
-    *LAST.lock().unwrap() = Some(Instant::now());
-    *ERROR.lock().unwrap() = None;
 }
 
 fn decorate(app: &AppHandle, bytes: Option<u64>) {
@@ -224,6 +218,7 @@ pub fn on_close() {
 
 pub fn install(app: &mut tauri::App) -> Result<()> {
     let db = index()?;
+    agenttree::pressure::init(&db)?;
     *PREFS.lock().unwrap() = Preferences::load(&db)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS discovery(id INTEGER PRIMARY KEY, since INTEGER NOT NULL);
@@ -234,7 +229,6 @@ pub fn install(app: &mut tauri::App) -> Result<()> {
         SeqCst,
     );
     // Let the foreground window perform the initial scan.
-    *LAST.lock().unwrap() = Some(Instant::now());
     let open = MenuItem::with_id(app, "open", "打开 AgentTree", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "完全退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
@@ -263,30 +257,18 @@ pub fn install(app: &mut tauri::App) -> Result<()> {
         .build(app)?;
     let handle = app.handle().clone();
     thread::spawn(discover);
+    thread::spawn(|| {
+        loop {
+            if let Err(e) = index().and_then(|mut db| agenttree::pressure::sample(&mut db)) {
+                eprintln!("无法记录占用快照 {e}");
+            }
+            thread::sleep(Duration::from_secs(60));
+        }
+    });
     thread::spawn(move || {
         let mut displayed = None;
-        let mut was_parked = false;
         loop {
             thread::sleep(Duration::from_secs(1));
-            let hidden = parked();
-            if hidden
-                && !was_parked
-                && let Ok(mut cache) = super::USAGE.lock()
-            {
-                *cache = Default::default();
-            }
-            let interval = PREFS.lock().unwrap().interval;
-            let due = LAST
-                .lock()
-                .unwrap()
-                .is_none_or(|t| t.elapsed().as_secs() >= interval);
-            if due || hidden && !was_parked {
-                *LAST.lock().unwrap() = Some(Instant::now());
-                if let Err(e) = super::run("background", "", "") {
-                    *ERROR.lock().unwrap() = Some(e.to_string())
-                }
-            }
-            was_parked = hidden;
             let current = *ALERT.lock().unwrap();
             if displayed != current {
                 decorate(&handle, current);

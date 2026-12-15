@@ -67,11 +67,11 @@ mod tests {
     }
 }
 
-struct Reading {
-    letter: String,
-    volume: Option<String>,
-    total: i64,
-    free: i64,
+pub(crate) struct Reading {
+    pub(crate) letter: String,
+    pub(crate) volume: Option<String>,
+    pub(crate) total: i64,
+    pub(crate) free: i64,
 }
 
 // Until the first workspace scan finishes, show only OS counters. Never
@@ -89,7 +89,7 @@ pub fn preview() -> Result<Value> {
     )
 }
 
-fn fixed_drives() -> Result<(Vec<Reading>, Vec<String>)> {
+pub(crate) fn fixed_drives() -> Result<(Vec<Reading>, Vec<String>)> {
     // All Windows buffers below stay alive for the duration of each call.
     let drives = unsafe { GetLogicalDrives() };
     if drives == 0 {

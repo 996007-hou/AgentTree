@@ -1,5 +1,12 @@
 const settings = $("#settings");
-const prefFields = ["automatic", "tray", "startup", "threshold", "interval"];
+const prefFields = [
+  "automatic",
+  "tray",
+  "startup",
+  "threshold",
+  "interval",
+  "recordMemory",
+];
 function showPanel(id) {
   for (const tab of document.querySelectorAll("#settingsTabs button")) {
     const on = tab.dataset.panel === id;
@@ -112,14 +119,12 @@ async function checkStatus() {
       ? "自动登记已开启，正在等待新的会话记录。"
       : "可开启自动登记，也可以让 AI 登记当前项目。";
   const el = $("#alert");
-  el.hidden = !status.error && !status.bytes;
-  el.textContent = status.error
-    ? "后台统计暂不可用。" + status.error
-    : status.bytes
-      ? "近一小时内已记录的磁盘占用增加了 " +
-        size(status.bytes) +
-        "，查看空间分析 →"
-      : "";
+  el.hidden = !status.bytes;
+  el.textContent = status.bytes
+    ? "近一小时内已记录的磁盘占用增加了 " +
+      size(status.bytes) +
+      "，查看空间分析 →"
+    : "";
 }
 $("#alert").onclick = () => go({ ...home, analysis: true });
 checkStatus();
@@ -127,6 +132,5 @@ setInterval(checkStatus, 3000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     checkStatus();
-    load(true);
   }
 });

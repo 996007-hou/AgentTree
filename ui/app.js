@@ -25,8 +25,11 @@ let stack = [home],
   selected,
   order = "time",
   sign = -1,
-  seq = 0,
-  loaded = false;
+  seq = 0;
+let globalStats = null;
+const scopedStats = new Map();
+const folderListings = new Map();
+let refreshing = false;
 const here = () => stack[cursor];
 const collapsed = new Set();
 const isDir = () => here().dirs.length > 0;
@@ -135,7 +138,6 @@ function crumbs() {
 }
 const globalView = () => !here().tool && !here().drive && !isDir();
 function go(dest, offset = 0, changed = false) {
-  const shared = globalView();
   if (offset) cursor += offset;
   else if (JSON.stringify(here()) !== JSON.stringify(dest)) {
     stack.splice(++cursor, Infinity, dest);
@@ -146,16 +148,8 @@ function go(dest, offset = 0, changed = false) {
   order = isDir() ? "name" : "time";
   sign = isDir() ? 1 : -1;
   $rows.scrollTop = 0;
-  if (shared && globalView() && !changed) {
-    // These views share one scan, including a scan still in progress.
-    notice();
-    tree();
-    crumbs();
-    render();
-    if (here().analysis === "drives") refreshDrives();
-    return;
-  }
-  load();
+  showView();
+  if (changed) readLinks().catch(showReadError);
 }
 function parent() {
   const v = here();
@@ -164,84 +158,87 @@ function parent() {
     go(v.tool ? { ...v, drive: "" } : { ...home, analysis: "drives" });
   else go(home);
 }
-async function load(poll = false, force = false) {
-  if (poll && ($("dialog[open]") || !loaded || document.hidden)) return;
-  loaded = false;
+function scopeKey(view = here()) {
+  return JSON.stringify([view.tool, view.drive, view.dirs.at(-1) || ""]);
+}
+function showReadError(error) {
+  notice("无法读取，请检查路径、磁盘连接和访问权限。" + error);
+}
+async function showView() {
   const id = ++seq;
-  if (!poll) {
-    if (!force) {
-      stats = null;
-      diskReport = null;
-      measured.clear();
-    }
-    notice();
-    if (!force) files = [];
-    tree();
-    crumbs();
-    render();
-    if (!force) {
-      $("#empty").hidden = !!here().analysis;
-      $("#empty").textContent = "正在读取…";
-    }
-    if (here().analysis === "drives" && !diskReport) refreshDrives();
-  }
+  const current = here();
+  const path = current.dirs.at(-1);
+  stats = globalView() ? globalStats : scopedStats.get(scopeKey()) || null;
+  measured = new Map(
+    (stats?.items || (!path ? globalStats?.items : null) || []).map((item) => [
+      item.path.toLowerCase(),
+      item,
+    ]),
+  );
+  files = path ? folderListings.get(path)?.items || [] : [];
+  tree();
+  crumbs();
+  render();
+  if (!path || folderListings.has(path)) return;
+  $("#empty").hidden = false;
+  $("#empty").textContent = "正在读取文件列表…";
   try {
-    const view = here();
-    const scope = view.dirs.at(-1) || view.drive;
-    const update = poll ? await api("usage", view.tool, scope) : null;
+    const result = await api("browse", "", path);
     if (id !== seq) return;
-    if (poll && !update && isDir()) return;
-    const data = await api("list");
-    if (id !== seq) return;
-    if (poll && !update && JSON.stringify(data) === JSON.stringify(links)) {
-      if (here().analysis === "drives") {
-        const d = await api("disks");
-        if (id === seq && d.at !== diskReport?.at) {
-          diskReport = d;
-          render();
-        }
-      }
-      return;
-    }
-    links = data;
-    if (isDir()) {
-      const result = await api("browse", "", here().dirs.at(-1));
-      if (id !== seq) return;
-      files = result.items;
-      if (result.skipped) notice(result.skipped + " 个项目无法读取");
-    }
-    if (!poll) {
-      tree();
-      render();
-    }
-    const report =
-      update ||
-      (await api(
-        globalView() && !force ? "overview" : "rescan",
-        view.tool,
-        scope,
-      ));
-    if (id !== seq) return;
-    stats = report;
-    measured = new Map(
-      report.items.map((item) => [item.path.toLowerCase(), item]),
-    );
-    tree();
+    folderListings.set(path, result);
+    files = result.items;
+    if (result.skipped) notice(result.skipped + " 个项目无法读取");
     render();
-    if (here().analysis === "drives") await refreshDrives();
-  } catch (e) {
+  } catch (error) {
     if (id === seq) {
-      if (isDir()) {
-        files = [];
-        stats = null;
-        render();
-      }
-      notice("无法读取，请检查路径、磁盘连接和访问权限。" + e);
-      $("#empty").hidden = true;
+      render();
+      showReadError(error);
     }
-  } finally {
-    if (id === seq) loaded = true;
   }
+}
+async function readLinks() {
+  links = await api("list");
+  await showView();
+}
+async function refresh(force = false) {
+  if (refreshing) return;
+  refreshing = true;
+  $("#refresh").disabled = true;
+  updateSnapshotTime();
+  const view = here();
+  try {
+    links = await api("list");
+    if (!force) await showView();
+    const report = await api(force ? "rescan" : "overview");
+    globalStats = report;
+    diskReport = report.diskReport || null;
+    if (force) {
+      scopedStats.clear();
+      folderListings.clear();
+    }
+    await showView();
+    const scope = view.dirs.at(-1) || view.drive;
+    if (force && (view.tool || scope)) {
+      scopedStats.set(scopeKey(view), await api("rescan", view.tool, scope));
+      await showView();
+    }
+    if (typeof checkStatus === "function") checkStatus().catch(showReadError);
+  } catch (error) {
+    showReadError(error);
+  } finally {
+    refreshing = false;
+    $("#refresh").disabled = false;
+    updateSnapshotTime();
+  }
+}
+function updateSnapshotTime() {
+  const time = stats?.sampledAt || globalStats?.sampledAt;
+  const label = $("#snapshotTime");
+  label.textContent = refreshing
+    ? " · 正在更新统计…"
+    : time
+      ? " · 统计于 " + date(time) + " · F5 更新"
+      : "";
 }
 function roots() {
   const m = new Map(),
@@ -322,7 +319,11 @@ function chart() {
   segments.replaceChildren();
   legend.replaceChildren();
   warning.hidden = true;
-  $("#total").textContent = stats ? size(stats.total[metric]) : "正在统计…";
+  $("#total").textContent = stats
+    ? size(stats.total[metric])
+    : refreshing
+      ? "正在统计…"
+      : "按 F5 统计当前范围";
   $("#meta").textContent = stats
     ? stats.count.toLocaleString() + " 个文件 · 已去重"
     : "";
@@ -406,6 +407,7 @@ $("#fold").onclick = () => {
   chart();
 };
 function render() {
+  updateSnapshotTime();
   const analysis = !!here().analysis;
   $("#analysis").hidden = !analysis;
   $("article").classList.toggle("analyzing", analysis);
@@ -632,7 +634,7 @@ search.oninput = () => {
 $("#back").onclick = () => go(null, -1);
 $("#forward").onclick = () => go(null, 1);
 $("#up").onclick = parent;
-$("#refresh").onclick = () => load(false, true);
+$("#refresh").onclick = () => refresh(true);
 $("#locate").onclick = () => api("locate", "", selected.path);
 $("#copyPath").onclick = () => copy($("#detail").textContent);
 async function copy(text) {
@@ -734,5 +736,4 @@ async function promptFor(mode) {
 }
 for (const mode of ["add", "ai", "remove"])
   $("#" + mode).onclick = () => promptFor(mode);
-load();
-setInterval(() => load(true), 1500);
+refresh();

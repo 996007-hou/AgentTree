@@ -12,6 +12,8 @@ pub mod history;
 pub mod monitor;
 pub mod preferences;
 #[cfg(windows)]
+pub mod pressure;
+#[cfg(windows)]
 pub mod usage;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

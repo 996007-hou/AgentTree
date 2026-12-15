@@ -11,7 +11,7 @@ static USAGE: std::sync::LazyLock<Mutex<agenttree::usage::Cache>> =
 static ALL: std::sync::LazyLock<Mutex<agenttree::usage::Cache>> =
     std::sync::LazyLock::new(|| Mutex::new(agenttree::usage::Cache::tracking()));
 // Keep the last complete response when a window is recreated from the tray.
-static LATEST: Mutex<(Value, bool)> = Mutex::new((Value::Null, false));
+static LATEST: Mutex<Value> = Mutex::new(Value::Null);
 static DISKS: std::sync::LazyLock<Mutex<agenttree::disks::Sampler>> =
     std::sync::LazyLock::new(Default::default);
 use std::{
@@ -60,12 +60,8 @@ fn items(dir: &Path) -> Result<Value> {
 fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
     let mut db = index()?;
     match action {
-        "drivePreview" => agenttree::disks::preview(),
-        "disks" => DISKS
-            .lock()
-            .map_err(|_| "无法读取磁盘状态")?
-            .sample(&mut db, false),
-        "usage" | "overview" | "rescan" | "background" => {
+        "pressure" => agenttree::pressure::inspect(&db, path),
+        "overview" | "rescan" => {
             let global = path.is_empty() && tool.is_empty();
             let children = path.len() > 2;
             let paths = if children {
@@ -88,40 +84,26 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             let mut cache = (if global { &ALL } else { &USAGE })
                 .lock()
                 .map_err(|_| "请重启以恢复统计")?;
-            let first = global && LATEST.lock().unwrap().0.is_null();
-            let mut report = cache
-                .poll(&paths, children, first || action == "rescan")
-                .unwrap_or(Value::Null);
-            if global && !report.is_null() {
-                report["history"] = agenttree::history::capture(
-                    &mut db,
-                    &report,
-                    chrono::Utc::now().timestamp_millis(),
-                )?;
-                resident::sampled(&report);
+            if global && action == "overview" {
+                let latest = LATEST.lock().unwrap();
+                if !latest.is_null() {
+                    return Ok(latest.clone());
+                }
             }
+            let mut report = cache.poll(&paths, children, true).ok_or("未取得目录统计")?;
+            let now = chrono::Utc::now().timestamp_millis();
+            report["sampledAt"] = json!(now);
             if global {
+                report["history"] = agenttree::history::capture(&mut db, &report, now)?;
+                resident::sampled(&report);
                 if let Ok(mut disks) = DISKS.lock() {
-                    if !report.is_null() {
-                        disks.update(&report);
-                    }
-                    if action != "usage" || !report.is_null() {
-                        // A drive counter failure must not block directory browsing.
-                        let _ = disks.sample(&mut db, action == "rescan");
+                    disks.update(&report);
+                    // Capacity reporting does not block directory results on failure.
+                    if let Ok(data) = disks.sample(&mut db, true) {
+                        report["diskReport"] = data;
                     }
                 }
-                let mut latest = LATEST.lock().unwrap();
-                if !report.is_null() {
-                    latest.0 = report.clone();
-                    latest.1 = action == "background";
-                }
-                if action == "background" {
-                    return Ok(Value::Null);
-                }
-                if report.is_null() && (latest.1 || action == "overview") {
-                    report = latest.0.clone();
-                    latest.1 = false;
-                }
+                *LATEST.lock().unwrap() = report.clone();
             }
             Ok(report)
         }

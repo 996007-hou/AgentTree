@@ -11,7 +11,9 @@ function renderAnalysis() {
   if (!stats || !stats.items.length) {
     area.innerHTML = stats
       ? "<h2>暂无工作目录</h2><p>添加目录后可在这里查看空间分布和变化。</p>"
-      : "<p>正在统计工作目录…</p>";
+      : refreshing
+        ? "<p>正在统计工作目录…</p>"
+        : "<p>按 F5 读取空间统计。</p>";
     return;
   }
   const { history: h } = stats,

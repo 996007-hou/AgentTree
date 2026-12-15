@@ -1,27 +1,4 @@
 let diskReport = null;
-let driveRequest = 0;
-async function refreshDrives() {
-  const request = ++driveRequest,
-    page = seq;
-  try {
-    const data = await api(stats ? "disks" : "drivePreview");
-    if (
-      page !== seq ||
-      request !== driveRequest ||
-      here().analysis !== "drives"
-    )
-      return;
-    diskReport = data;
-    renderDisks();
-  } catch (e) {
-    if (
-      page === seq &&
-      request === driveRequest &&
-      here().analysis === "drives"
-    )
-      notice("无法读取磁盘容量。" + e);
-  }
-}
 function diskCurve(row, at) {
   const points = [...row.history, { ms: at, free: row.free }];
   if (points.length < 2) return "<small>等待下一次采样</small>";
@@ -50,7 +27,7 @@ function renderDisks() {
     ? diskReport.rows.length + " 个磁盘"
     : "";
   if (!diskReport) {
-    area.textContent = "正在读取磁盘容量…";
+    area.textContent = refreshing ? "正在读取磁盘容量…" : "按 F5 读取磁盘容量";
     return;
   }
   const { at, rows, failed, pending } = diskReport;
@@ -139,6 +116,12 @@ function renderDisks() {
       el.querySelector(".driveActions").textContent = pending
         ? ""
         : "此盘暂无已登记目录";
+    button(
+      el.querySelector(".driveActions"),
+      "占用排查",
+      () => openPressure(letter),
+      "inspectDrive",
+    );
     list.append(el);
   }
   if (!list.children.length)

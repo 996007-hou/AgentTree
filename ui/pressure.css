@@ -1,0 +1,19 @@
+#pressureView {
+  width: min(700px, 90vw);
+}
+.pressureHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pressureHead h2 {
+  margin-right: auto;
+}
+#pressureBody {
+  max-height: 65vh;
+  overflow: auto;
+}
+#pressureBody li {
+  padding-block: 3px;
+  overflow-wrap: anywhere;
+}
