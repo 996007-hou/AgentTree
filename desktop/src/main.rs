@@ -68,13 +68,16 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                 vec![checked(Path::new(path))?]
             } else {
                 let mut unique = HashSet::new();
+                let catalog = (!tool.is_empty()).then(load_catalog).unwrap_or_default();
+                let (selected_tool, temporary) = tool
+                    .strip_suffix(":temporary")
+                    .map_or((tool, false), |base| (base, true));
                 list(&db)?
                     .into_iter()
-                    .filter(|e| match tool {
-                        "" => true,
-                        "WorkBuddy" => e.tool == "WorkBuddy" && !e.playground,
-                        "WorkBuddy:temporary" => e.tool == "WorkBuddy" && e.playground,
-                        _ => e.tool == tool,
+                    .filter(|e| {
+                        tool.is_empty()
+                            || (e.tool == selected_tool
+                                && catalog.details(e).temporary == temporary)
                     })
                     .filter(|e| {
                         path.is_empty()
@@ -113,7 +116,17 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             Ok(report)
         }
         "list" => {
-            let entries=list(&db)?.into_iter().map(|e|json!({"path":e.path,"tool":e.tool,"time":e.time,"temporary":e.tool=="WorkBuddy"&&e.playground,"available":Path::new(&e.path).is_dir()})).collect::<Vec<_>>();
+            let catalog = load_catalog();
+            let mut empty = std::collections::HashMap::new();
+            let entries = list(&db)?.into_iter().filter_map(|e| {
+                let path = Path::new(&e.path);
+                let available = path.is_dir();
+                if available && *empty.entry(key(&e.path)).or_insert_with(|| agenttree::catalog::is_empty(path)) {
+                    return None;
+                }
+                let details = catalog.details(&e);
+                Some(json!({"path":e.path,"tool":e.tool,"time":e.time,"name":details.name,"temporary":details.temporary,"available":available}))
+            }).collect::<Vec<_>>();
             Ok(json!(entries))
         }
         "registerCommand" => Ok(json!(format!(
@@ -177,9 +190,11 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             {
                 seen.insert(row?);
             }
+            let catalog = load_catalog();
             let projects = sidebar_projects().unwrap_or_default();
             let project_keys: HashSet<_> = projects.iter().map(|e| key(&e.path)).collect();
             let mut entries = projects;
+            entries.extend(catalog.output_entries());
             for (source, file) in files {
                 match agenttree::read(source, &file) {
                     Ok(rows) => entries.extend(rows),
@@ -188,12 +203,23 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             }
             entries.sort_by_key(|e| std::cmp::Reverse(e.time));
             entries.retain(|e| seen.insert((e.tool.clone(), key(&e.path))));
+            let mut empty = std::collections::HashMap::new();
+            let before = entries.len();
+            entries.retain(|e| {
+                !*empty
+                    .entry(key(&e.path))
+                    .or_insert_with(|| agenttree::catalog::is_empty(Path::new(&e.path)))
+            });
+            let hidden_empty = before - entries.len();
             let candidates = entries
                 .iter()
-                .map(|e| json!({"path":e.path,"tool":e.tool,"temporary":e.tool=="WorkBuddy"&&e.playground,"project":e.tool=="Codex"&&project_keys.contains(&key(&e.path))}))
+                .map(|e| {
+                    let details = catalog.details(e);
+                    json!({"path":e.path,"tool":e.tool,"name":details.name,"temporary":details.temporary,"project":e.tool=="Codex"&&project_keys.contains(&key(&e.path))})
+                })
                 .collect::<Vec<_>>();
             *PREVIEW.lock().map_err(|_| "请重新预览")? = entries;
-            Ok(json!({"items":candidates,"errors":errors}))
+            Ok(json!({"items":candidates,"errors":errors,"hiddenEmpty":hidden_empty}))
         }
         "git" => git::view(&checked(Path::new(path))?, tool),
         "browse" => items(&checked(Path::new(path))?),
@@ -255,6 +281,18 @@ fn startup_error(message: &str) -> ! {
         .set_description(message)
         .show();
     std::process::exit(1)
+}
+
+fn load_catalog() -> agenttree::catalog::Catalog {
+    let Some(home) = env::var_os("USERPROFILE") else {
+        return Default::default();
+    };
+    agenttree::catalog::Catalog::load(
+        Path::new(&home),
+        env::var_os("CODEX_HOME")
+            .filter(|v| !v.is_empty())
+            .map(Into::into),
+    )
 }
 
 fn sidebar_projects() -> Result<Vec<agenttree::Entry>> {

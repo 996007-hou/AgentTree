@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 use url::Url;
+pub mod catalog;
 #[cfg(windows)]
 pub mod disks;
 pub mod history;

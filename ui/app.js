@@ -34,6 +34,13 @@ const here = () => stack[cursor];
 const collapsed = new Set();
 const isDir = () => here().dirs.length > 0;
 const name = (p) => p.split("\\").filter(Boolean).pop() || p;
+const displayName = (path) =>
+  links.find(
+    (entry) =>
+      entry.path.toLowerCase() === path.toLowerCase() &&
+      (!here().tool || entry.tool === here().tool) &&
+      entry.name,
+  )?.name || name(path);
 const drive = (p) => p.slice(0, 2).toUpperCase();
 function notice(text = "") {
   $("#notice").textContent = text;
@@ -81,8 +88,7 @@ function tree() {
     group.className = "group";
     nav.append(group);
     const list = links.filter((l) => l.tool === t && !l.temporary);
-    const temporary =
-      t === "WorkBuddy" ? links.filter((l) => l.temporary).length : 0;
+    const temporary = links.filter((l) => l.tool === t && l.temporary).length;
     const folded = collapsed.has(t);
     const toggle = button(
       group,
@@ -104,12 +110,12 @@ function tree() {
       },
       v.tool === t && !v.drive && !v.temporary ? "on" : "",
     );
-    if (!folded && t === "WorkBuddy")
+    if (!folded)
       button(
         nav,
         glyph("E81C") + "临时工作<small>" + temporary + "</small>",
         () => go({ ...home, tool: t, temporary: true }),
-        "drive " + (v.temporary ? "on" : ""),
+        "drive " + (v.tool === t && v.temporary ? "on" : ""),
       );
     if (!folded)
       for (const d of [...new Set(list.map((l) => drive(l.path)))].sort()) {
@@ -141,7 +147,7 @@ function crumbs() {
   if (v.temporary) add("临时工作", { ...home, tool: v.tool, temporary: true });
   if (v.drive) add(v.drive + " 盘", { ...v, dirs: [] });
   v.dirs.forEach((p, i) =>
-    add(name(p), { ...v, dirs: v.dirs.slice(0, i + 1) }),
+    add(displayName(p), { ...v, dirs: v.dirs.slice(0, i + 1) }),
   );
   bar.scrollLeft = bar.scrollWidth;
   $("#back").disabled = !cursor;
@@ -240,7 +246,7 @@ async function refresh(force = false) {
         scopeKey(view),
         await api(
           "rescan",
-          view.temporary ? "WorkBuddy:temporary" : view.tool,
+          view.temporary ? view.tool + ":temporary" : view.tool,
           scope,
         ),
       );
@@ -279,7 +285,7 @@ function roots() {
     if (!m.has(k))
       m.set(k, {
         ...l,
-        name: name(l.path),
+        name: l.name || name(l.path),
         drive: drive(l.path),
         tools: [],
         dir: true,
@@ -377,7 +383,7 @@ function chart() {
     .sort((a, b) => b.exclusive[metric] - a.exclusive[metric]);
   const parts = ranked.slice(0, 4).map((item, i) => ({
     item,
-    label: name(item.path),
+    label: displayName(item.path),
     bytes: item.exclusive[metric],
     color: palette[i],
   }));
@@ -752,11 +758,10 @@ async function promptFor(mode) {
       currentMode.setAttribute("aria-pressed", String(!bulk));
       bulkMode.setAttribute("aria-pressed", String(bulk));
       openBulk.hidden = !bulk;
+      select.hidden = bulk;
       if (bulk) {
         preview.textContent =
-          "请打开 AgentTree，进入「导入历史」，只选择 " +
-          tool +
-          " 的目录关联。核对数量后全选当前结果并点击「导入所选」。只登记目录引用，跳过没有可靠目录的对话。如果无法操作界面，请告诉我卡在哪一步。";
+          "请打开 AgentTree，进入「导入历史」。预览会列出本机 Codex、Antigravity 和 WorkBuddy 的候选目录。核对后点击「全选当前结果」，再点击「导入所选」。请保留原文件，最后告诉我实际登记了多少条关联。";
         ok.disabled = false;
         return;
       }
@@ -784,9 +789,8 @@ async function promptFor(mode) {
       updatePrompt();
     };
     openBulk.onclick = () => {
-      const tool = select.value;
       dlg.close("cancel");
-      openHistory(tool);
+      openHistory();
     };
     updatePrompt();
   }

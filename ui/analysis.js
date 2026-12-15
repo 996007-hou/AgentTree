@@ -104,7 +104,7 @@ function renderAnalysis() {
     growth.append(row);
     const b = button(
       row,
-      `<span>${esc(name(item.path))}<small>${note}</small></span><strong class="${delta > 0 ? "increase" : delta < 0 ? "decrease" : ""}">${amount}</strong>`,
+      `<span>${esc(displayName(item.path))}<small>${note}</small></span><strong class="${delta > 0 ? "increase" : delta < 0 ? "decrease" : ""}">${amount}</strong>`,
       () => drill(item.path),
     );
     b.title = item.path;
@@ -236,7 +236,7 @@ function drawMap() {
     .filter((e) => e.exclusive[metric] > 0)
     .sort((a, b) => b.exclusive[metric] - a.exclusive[metric]);
   const parts = all.slice(0, 11).map((e, i) => ({
-    label: name(e.path),
+    label: displayName(e.path),
     bytes: e.exclusive[metric],
     path: e.path,
     color: [

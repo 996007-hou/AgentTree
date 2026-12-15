@@ -87,17 +87,23 @@ let openHistory;
         ? data.items.filter((item) => item.tool === tool)
         : data.items;
       list.replaceChildren();
+      const messages = [];
       if (data.errors.length)
-        error.textContent = "暂时无法读取 " + data.errors.join("、");
+        messages.push("暂时无法读取 " + data.errors.join("、"));
+      if (data.hiddenEmpty)
+        messages.push(
+          "已跳过 " + data.hiddenEmpty + " 条空目录关联（所有工具）。",
+        );
+      error.textContent = messages.join(" ");
       if (!items.length)
         list.textContent =
           "暂无可新增的关联。已登记和已移除的目录不会重复列出。";
       $("#sidebarOnly").hidden = !items.some((e) => e.project);
-      rows = items.map(({ tool, path, project, temporary }) => {
+      rows = items.map(({ tool, path, project, temporary, name: title }) => {
         const label = document.createElement("label");
         label.innerHTML =
           '<input type="checkbox"><span><strong>' +
-          esc(name(path)) +
+          esc(title || name(path)) +
           "</strong> · " +
           esc(tool) +
           (temporary ? " · 临时工作" : project ? " · 左侧项目" : "") +
@@ -111,7 +117,7 @@ let openHistory;
           tool,
           path,
           project,
-          text: (tool + " " + path).toLowerCase(),
+          text: (tool + " " + path + " " + (title || "")).toLowerCase(),
         };
       });
       filter.oninput();
