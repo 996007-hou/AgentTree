@@ -1,3 +1,4 @@
+let openHistory;
 (() => {
   const modal = $("#historyPicker"),
     list = $("#historyList"),
@@ -8,7 +9,8 @@
     error = $("#historyError"),
     counter = $("#historyCount");
   let rows = [],
-    busy = false;
+    busy = false,
+    selectedTool = "";
   function update() {
     const visible = rows.filter((r) => !r.label.hidden);
     const n = visible.filter((r) => r.box.checked).length;
@@ -35,7 +37,10 @@
     const q = filter.value.trim().toLowerCase();
     const only = $("#sidebarOnly").getAttribute("aria-pressed") === "true";
     for (const r of rows)
-      r.label.hidden = !r.text.includes(q) || (only && !r.project);
+      r.label.hidden =
+        !r.text.includes(q) ||
+        (only && !r.project) ||
+        (selectedTool && r.tool !== selectedTool);
     list.scrollTop = 0;
     update();
   };
@@ -62,8 +67,10 @@
     list.replaceChildren();
     filter.value = "";
   };
-  $("#historyBtn").onclick = async () => {
-    if (modal.open) return;
+  openHistory = async (tool = "") => {
+    if (modal.open || busy) return;
+    selectedTool = tool;
+    $("#historyTitle").textContent = tool ? "批量登记 " + tool : "导入历史目录";
     error.textContent = "";
     $("#sidebarOnly").hidden = true;
     $("#sidebarOnly").setAttribute("aria-pressed", false);
@@ -76,21 +83,24 @@
     try {
       const data = await api("preview");
       if (!modal.open || modal.request !== request) return;
+      const items = tool
+        ? data.items.filter((item) => item.tool === tool)
+        : data.items;
       list.replaceChildren();
       if (data.errors.length)
         error.textContent = "暂时无法读取 " + data.errors.join("、");
-      if (!data.items.length)
+      if (!items.length)
         list.textContent =
           "暂无可新增的关联。已登记和已移除的目录不会重复列出。";
-      $("#sidebarOnly").hidden = !data.items.some((e) => e.project);
-      rows = data.items.map(({ tool, path, project }) => {
+      $("#sidebarOnly").hidden = !items.some((e) => e.project);
+      rows = items.map(({ tool, path, project, temporary }) => {
         const label = document.createElement("label");
         label.innerHTML =
           '<input type="checkbox"><span><strong>' +
           esc(name(path)) +
           "</strong> · " +
           esc(tool) +
-          (project ? " · 左侧项目" : "") +
+          (temporary ? " · 临时工作" : project ? " · 左侧项目" : "") +
           "<small>" +
           esc(path) +
           "</small></span>";
@@ -110,6 +120,7 @@
       error.textContent = String(e);
     }
   };
+  $("#historyBtn").onclick = () => openHistory();
   save.onclick = async () => {
     if (busy) return;
     const picked = rows
@@ -128,7 +139,7 @@
       notice(
         "已确认 " +
           result.visible +
-          " 条关联，首页共 " +
+          " 条关联，去重后共 " +
           result.roots +
           " 个目录（同一路径合并）。" +
           (skipped ? "另有 " + skipped + " 条未显示，请重新预览。" : ""),

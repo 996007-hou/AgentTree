@@ -70,7 +70,12 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                 let mut unique = HashSet::new();
                 list(&db)?
                     .into_iter()
-                    .filter(|e| tool.is_empty() || e.tool == tool)
+                    .filter(|e| match tool {
+                        "" => true,
+                        "WorkBuddy" => e.tool == "WorkBuddy" && !e.playground,
+                        "WorkBuddy:temporary" => e.tool == "WorkBuddy" && e.playground,
+                        _ => e.tool == tool,
+                    })
                     .filter(|e| {
                         path.is_empty()
                             || e.path
@@ -108,7 +113,7 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             Ok(report)
         }
         "list" => {
-            let entries=list(&db)?.into_iter().map(|e|json!({"path":e.path,"tool":e.tool,"time":e.time,"available":Path::new(&e.path).is_dir()})).collect::<Vec<_>>();
+            let entries=list(&db)?.into_iter().map(|e|json!({"path":e.path,"tool":e.tool,"time":e.time,"temporary":e.tool=="WorkBuddy"&&e.playground,"available":Path::new(&e.path).is_dir()})).collect::<Vec<_>>();
             Ok(json!(entries))
         }
         "registerCommand" => Ok(json!(format!(
@@ -185,7 +190,7 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             entries.retain(|e| seen.insert((e.tool.clone(), key(&e.path))));
             let candidates = entries
                 .iter()
-                .map(|e| json!({"path":e.path,"tool":e.tool,"project":e.tool=="Codex"&&project_keys.contains(&key(&e.path))}))
+                .map(|e| json!({"path":e.path,"tool":e.tool,"temporary":e.tool=="WorkBuddy"&&e.playground,"project":e.tool=="Codex"&&project_keys.contains(&key(&e.path))}))
                 .collect::<Vec<_>>();
             *PREVIEW.lock().map_err(|_| "请重新预览")? = entries;
             Ok(json!({"items":candidates,"errors":errors}))

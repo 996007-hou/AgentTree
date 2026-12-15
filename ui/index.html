@@ -91,8 +91,17 @@
         <h2></h2>
         <p id="intro"></p>
         <select aria-label="选择 AI 工具"></select>
+        <div id="registrationModes" class="metrics" hidden>
+          <button type="button" id="registerCurrent" aria-pressed="true">
+            登记当前项目或对话
+          </button>
+          <button type="button" id="registerAll" aria-pressed="false">
+            批量登记
+          </button>
+        </div>
         <div id="preview"></div>
         <div id="actions">
+          <button type="button" id="openBulkImport" hidden>打开批量导入</button>
           <button value="cancel">取消</button
           ><button id="ok" value="ok" class="primary">确定</button>
         </div>

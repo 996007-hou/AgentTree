@@ -56,7 +56,9 @@ function tree() {
     nav,
     glyph("E80F") +
       "全部工作目录<small>" +
-      new Set(links.map((l) => l.path.toLowerCase())).size +
+      new Set(
+        links.filter((l) => !l.temporary).map((l) => l.path.toLowerCase()),
+      ).size +
       "</small>",
     () => go(home),
     !v.tool && !v.analysis && !v.drive ? "on" : "",
@@ -78,7 +80,9 @@ function tree() {
     const group = document.createElement("div");
     group.className = "group";
     nav.append(group);
-    const list = links.filter((l) => l.tool === t);
+    const list = links.filter((l) => l.tool === t && !l.temporary);
+    const temporary =
+      t === "WorkBuddy" ? links.filter((l) => l.temporary).length : 0;
     const folded = collapsed.has(t);
     const toggle = button(
       group,
@@ -90,7 +94,7 @@ function tree() {
       "toggle",
     );
     toggle.title = (folded ? "展开 " : "折叠 ") + t;
-    toggle.disabled = !list.length;
+    toggle.disabled = !list.length && !temporary;
     button(
       group,
       glyph(icon[i]) + t + "<small>" + list.length + "</small>",
@@ -98,8 +102,15 @@ function tree() {
         collapsed.delete(t);
         go({ ...home, tool: t });
       },
-      v.tool === t && !v.drive ? "on" : "",
+      v.tool === t && !v.drive && !v.temporary ? "on" : "",
     );
+    if (!folded && t === "WorkBuddy")
+      button(
+        nav,
+        glyph("E81C") + "临时工作<small>" + temporary + "</small>",
+        () => go({ ...home, tool: t, temporary: true }),
+        "drive " + (v.temporary ? "on" : ""),
+      );
     if (!folded)
       for (const d of [...new Set(list.map((l) => drive(l.path)))].sort()) {
         button(
@@ -127,6 +138,7 @@ function crumbs() {
   add("全部工作目录", home);
   if (v.analysis) add(v.analysis === "drives" ? "磁盘总览" : "空间分析", v);
   if (v.tool) add(v.tool, { ...home, tool: v.tool });
+  if (v.temporary) add("临时工作", { ...home, tool: v.tool, temporary: true });
   if (v.drive) add(v.drive + " 盘", { ...v, dirs: [] });
   v.dirs.forEach((p, i) =>
     add(name(p), { ...v, dirs: v.dirs.slice(0, i + 1) }),
@@ -159,7 +171,12 @@ function parent() {
   else go(home);
 }
 function scopeKey(view = here()) {
-  return JSON.stringify([view.tool, view.drive, view.dirs.at(-1) || ""]);
+  return JSON.stringify([
+    view.tool,
+    !!view.temporary,
+    view.drive,
+    view.dirs.at(-1) || "",
+  ]);
 }
 function showReadError(error) {
   notice("无法读取，请检查路径、磁盘连接和访问权限。" + error);
@@ -219,7 +236,14 @@ async function refresh(force = false) {
     await showView();
     const scope = view.dirs.at(-1) || view.drive;
     if (force && (view.tool || scope)) {
-      scopedStats.set(scopeKey(view), await api("rescan", view.tool, scope));
+      scopedStats.set(
+        scopeKey(view),
+        await api(
+          "rescan",
+          view.temporary ? "WorkBuddy:temporary" : view.tool,
+          scope,
+        ),
+      );
       await showView();
     }
     if (typeof checkStatus === "function") checkStatus().catch(showReadError);
@@ -244,6 +268,11 @@ function roots() {
   const m = new Map(),
     v = here();
   for (const l of links) {
+    if (
+      !v.analysis &&
+      (v.temporary ? !l.temporary : l.temporary && (v.tool || !v.drive))
+    )
+      continue;
     if ((v.tool && l.tool !== v.tool) || (v.drive && drive(l.path) !== v.drive))
       continue;
     const k = l.path.toLowerCase();
@@ -680,9 +709,9 @@ async function promptFor(mode) {
     ok = $("#ok");
   const [title, intro, label] = {
     ai: [
-      "让 AI 登记当前目录",
-      "让所选工具在项目根目录用 PowerShell 执行以下命令。每次执行只登记当前目录。",
-      "复制命令",
+      "让 AI 登记",
+      "选择工具和登记范围，然后复制提示词或打开批量导入。",
+      "复制提示词",
     ],
     add: ["添加工作目录", "选择使用这个目录的工具。", "选择文件夹"],
     remove: [
@@ -708,17 +737,58 @@ async function promptFor(mode) {
   dlg.returnValue = "cancel";
   ok.disabled = false;
   select.onchange = null;
+  const modes = $("#registrationModes");
+  const openBulk = $("#openBulkImport");
+  const currentMode = $("#registerCurrent");
+  const bulkMode = $("#registerAll");
+  modes.hidden = mode !== "ai";
+  openBulk.hidden = true;
   if (mode === "ai") {
-    select.onchange = async () => {
-      ok.disabled = true;
-      const t = select.value;
-      const command = await api("registerCommand", t);
-      if (t === select.value) {
-        preview.textContent = command;
+    let bulk = false;
+    let request = 0;
+    const updatePrompt = async () => {
+      const id = ++request;
+      const tool = select.value;
+      currentMode.setAttribute("aria-pressed", String(!bulk));
+      bulkMode.setAttribute("aria-pressed", String(bulk));
+      openBulk.hidden = !bulk;
+      if (bulk) {
+        preview.textContent =
+          "请打开 AgentTree，进入「导入历史」，只选择 " +
+          tool +
+          " 的目录关联。核对数量后全选当前结果并点击「导入所选」。只登记目录引用，跳过没有可靠目录的对话。如果无法操作界面，请告诉我卡在哪一步。";
         ok.disabled = false;
+        return;
+      }
+      ok.disabled = true;
+      try {
+        const command = await api("registerCommand", tool);
+        if (request !== id) return;
+        preview.textContent =
+          "请只登记当前 " +
+          tool +
+          " 项目或对话。有项目的，请在项目根目录运行。一次性任务请在已确认的独立产物目录运行。没有明确目录就先告诉我。请用 PowerShell 运行以下命令，并回复登记结果。\n\n" +
+          command;
+        ok.disabled = false;
+      } catch (e) {
+        if (request === id) preview.textContent = "未能生成登记命令。" + e;
       }
     };
-    await select.onchange();
+    select.onchange = updatePrompt;
+    currentMode.onclick = () => {
+      bulk = false;
+      updatePrompt();
+    };
+    bulkMode.onclick = () => {
+      bulk = true;
+      updatePrompt();
+    };
+    openBulk.onclick = () => {
+      const tool = select.value;
+      dlg.close("cancel");
+      openHistory(tool);
+    };
+    updatePrompt();
   }
   dlg.onclose = async () => {
     if (dlg.returnValue !== "ok") return;

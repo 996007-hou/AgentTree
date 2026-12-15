@@ -4,11 +4,11 @@
 
 AgentTree 是一款采用 [MIT 许可证](LICENSE) 的开源 Windows AI 工作目录查看器。支持 Codex、Antigravity 和 WorkBuddy。
 
-当前为 **v0.9.4 Windows 桌面预览版**。支持工具检测、工作目录浏览、可选自动登记、历史导入、手动刷新、磁盘总览、文件增长排行、空间分析、托盘运行和只读 Git 视图。详见 [开发计划与验收标准](ROADMAP.md)。
+当前为 **v0.9.5 Windows 桌面预览版**。支持工具检测、工作目录浏览、可选自动登记、历史导入、手动刷新、磁盘总览、文件增长排行、空间分析、托盘运行和只读 Git 视图。详见 [开发计划与验收标准](ROADMAP.md)。
 
 ## Windows 快速开始
 
-**安装版**　在 Windows x64 上运行 `AgentTree-0.9.4-x64-setup.exe`。程序默认安装到当前用户的 `%LOCALAPPDATA%\Programs\AgentTree`，可从开始菜单启动。安装目录包含 `AgentTree-LICENSE.txt`。当前预览包未签名。
+**安装版**　在 Windows x64 上运行 `AgentTree-0.9.5-x64-setup.exe`。程序默认安装到当前用户的 `%LOCALAPPDATA%\Programs\AgentTree`，可从开始菜单启动。安装目录包含 `AgentTree-LICENSE.txt`。当前预览包未签名。
 
 **启动故障**　如果启动时提示未检测到 WebView2，请安装或修复 Microsoft Edge WebView2 Evergreen 运行时再重试，无需重新添加目录。程序正常启动后，可在「设置与帮助 → 工具检测」查看运行时版本。
 
@@ -34,6 +34,12 @@ cargo build --release --locked --manifest-path desktop/Cargo.toml
 侧栏来源为当前 Codex 数据库的项目与项目根目录表。一个项目可以有多个根目录，多个项目也可以指向同一目录。暂时不可访问的路径会标记为「目录不可用」。如果使用自定义 `CODEX_HOME`，请在启动 AgentTree 时传入同一环境变量。旧版本数据库缺少项目表时仍可使用会话历史。
 
 「让 AI 登记」命令会等待登记程序返回结果。若 AI 的运行环境无法写入本地索引，可以在桌面窗口添加目录。预览数量仅代表候选关联，空间分布中的跳过项只影响容量统计。
+
+## 批量登记 WorkBuddy
+
+选择「让 AI 登记 → WorkBuddy → 批量登记 → 打开批量导入」，确认候选后点击「全选当前结果」和「导入所选」。只登记能读取到本地路径的目录引用，同一路径合并，已移除的关联保持隐藏。WorkBuddy 标记为临时会话的目录会显示在「WorkBuddy → 临时工作」。磁盘总览和空间分析仍统计它们占用的空间。
+
+单次任务可选择「登记当前项目或对话」，复制提示词交给助手。单独登记的目录没有会话分类时，仍出现在 WorkBuddy 工作目录中。
 
 ## 工具检测与帮助
 
