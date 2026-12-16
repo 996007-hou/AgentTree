@@ -57,6 +57,32 @@ fn items(dir: &Path) -> Result<Value> {
     Ok(json!({"items":items,"skipped":skipped}))
 }
 
+// The UI groups recent timestamps by local day and tool/root. Do not persist session data.
+fn recent_times() -> std::collections::HashMap<(String, String), Vec<i64>> {
+    let mut times = std::collections::HashMap::<_, Vec<i64>>::new();
+    let Some(home) = env::var_os("USERPROFILE") else {
+        return times;
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    for (tool, file) in agenttree::sources(
+        Path::new(&home),
+        env::var_os("CODEX_HOME")
+            .filter(|v| !v.is_empty())
+            .map(Into::into),
+    ) {
+        if let Ok(rows) = agenttree::read(tool, &file) {
+            for row in rows {
+                if let Some(t) = row.time
+                    && (now - 8 * 86400000..=now).contains(&t)
+                {
+                    times.entry((row.tool, key(&row.path))).or_default().push(t);
+                }
+            }
+        }
+    }
+    times
+}
+
 fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
     let mut db = index()?;
     match action {
@@ -98,7 +124,11 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                     return Ok(latest.clone());
                 }
             }
-            let mut report = cache.poll(&paths, children, true).ok_or("未取得目录统计")?;
+            let mut report = if global {
+                cache.scan_registered(&db, &paths)?
+            } else {
+                cache.poll(&paths, children, true).ok_or("未取得目录统计")?
+            };
             let now = chrono::Utc::now().timestamp_millis();
             report["sampledAt"] = json!(now);
             if global {
@@ -118,14 +148,21 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
         "list" => {
             let catalog = load_catalog();
             let mut empty = std::collections::HashMap::new();
-            let entries = list(&db)?.into_iter().filter_map(|e| {
+            let registered = list(&db)?;
+            let mut times = if registered.is_empty() {
+                Default::default()
+            } else {
+                recent_times()
+            };
+            let entries = registered.into_iter().filter_map(|e| {
                 let path = Path::new(&e.path);
                 let available = path.is_dir();
                 if available && *empty.entry(key(&e.path)).or_insert_with(|| agenttree::catalog::is_empty(path)) {
                     return None;
                 }
                 let details = catalog.details(&e);
-                Some(json!({"path":e.path,"tool":e.tool,"time":e.time,"name":details.name,"temporary":details.temporary,"available":available}))
+                let recent=times.remove(&(e.tool.clone(),key(&e.path))).unwrap_or_default();
+                Some(json!({"recent":recent,"path":e.path,"tool":e.tool,"time":e.time,"name":details.name,"temporary":details.temporary,"available":available}))
             }).collect::<Vec<_>>();
             Ok(json!(entries))
         }
@@ -168,8 +205,20 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                 .map(|e| key(&e.path))
                 .collect::<HashSet<_>>()
                 .len();
+            let catalog = load_catalog();
+            let mut imported = std::collections::HashMap::new();
+            for e in visible
+                .iter()
+                .filter(|e| selected.contains(&(e.tool.clone(), e.path.clone())))
+            {
+                *imported.entry(key(&e.path)).or_insert(true) &= catalog.details(e).temporary;
+            }
+            let temporary = imported.values().filter(|v| **v).count();
+            let projects = imported.len() - temporary;
             preview.clear();
-            Ok(json!({"visible":count,"roots":roots}))
+            Ok(
+                json!({"visible":count,"roots":roots,"projects":projects,"temporary":temporary,"merged":count-imported.len()}),
+            )
         }
         "preview" | "diagnose" => {
             let home = env::var_os("USERPROFILE").ok_or("无法定位用户目录")?;
@@ -202,7 +251,16 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                 }
             }
             entries.sort_by_key(|e| std::cmp::Reverse(e.time));
-            entries.retain(|e| seen.insert((e.tool.clone(), key(&e.path))));
+            let mut candidates_seen = HashSet::new();
+            let mut duplicates = 0;
+            entries.retain(|e| {
+                let k = (e.tool.clone(), key(&e.path));
+                if !candidates_seen.insert(k.clone()) {
+                    duplicates += 1;
+                    return false;
+                }
+                !seen.contains(&k)
+            });
             let mut empty = std::collections::HashMap::new();
             let before = entries.len();
             entries.retain(|e| {
@@ -219,7 +277,9 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                 })
                 .collect::<Vec<_>>();
             *PREVIEW.lock().map_err(|_| "请重新预览")? = entries;
-            Ok(json!({"items":candidates,"errors":errors,"hiddenEmpty":hidden_empty}))
+            Ok(
+                json!({"items":candidates,"errors":errors,"hiddenEmpty":hidden_empty,"duplicates":duplicates}),
+            )
         }
         "git" => git::view(&checked(Path::new(path))?, tool),
         "browse" => items(&checked(Path::new(path))?),
@@ -251,6 +311,7 @@ async fn explorer(
             return resident::settings((action == "savePreferences").then_some(path.as_str()))
                 .map_err(|e| e.to_string());
         }
+        "progress" => return Ok(agenttree::usage::progress()),
         "status" => return Ok(resident::status()),
         "park" => {
             let window = app.get_webview_window("main").ok_or("找不到主窗口")?;

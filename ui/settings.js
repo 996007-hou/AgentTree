@@ -6,6 +6,7 @@ const prefFields = [
   "threshold",
   "interval",
   "recordMemory",
+  "keepGrowth",
 ];
 function showPanel(id) {
   for (const tab of document.querySelectorAll("#settingsTabs button")) {

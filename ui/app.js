@@ -30,6 +30,7 @@ let globalStats = null;
 const scopedStats = new Map();
 const folderListings = new Map();
 let refreshing = false;
+let pendingImportRefresh = false;
 const here = () => stack[cursor];
 const collapsed = new Set();
 const isDir = () => here().dirs.length > 0;
@@ -68,7 +69,7 @@ function tree() {
       ).size +
       "</small>",
     () => go(home),
-    !v.tool && !v.analysis && !v.drive ? "on" : "",
+    !v.tool && !v.analysis && !v.drive && !v.favorites ? "on" : "",
   );
   button(
     nav,
@@ -82,6 +83,11 @@ function tree() {
     () => go({ ...home, analysis: true }),
     v.analysis === true ? "on" : "",
   ).id = "analyze";
+  button(nav, glyph("E823") + "最近工作", () => go({ ...home, analysis: "recent" }),
+    v.analysis === "recent" ? "on" : "");
+  button(nav, glyph("E735") + "收藏夹<small>" +
+    new Set(links.filter(isPinned).map(e => e.path.toLowerCase())).size + "</small>",
+    () => go({ ...home, favorites: true }), v.favorites ? "on" : "");
   nav.append(document.createElement("hr"));
   tools.forEach((t, i) => {
     const group = document.createElement("div");
@@ -142,7 +148,9 @@ function crumbs() {
     button(bar, esc(text), () => go(dest));
   };
   add("全部工作目录", home);
-  if (v.analysis) add(v.analysis === "drives" ? "磁盘总览" : "空间分析", v);
+  if (v.favorites) add("收藏夹", { ...home, favorites: true });
+  if (v.analysis === "recent") add("最近工作", v);
+  else if (v.analysis) add(v.analysis === "drives" ? "磁盘总览" : "空间分析", v);
   if (v.tool) add(v.tool, { ...home, tool: v.tool });
   if (v.temporary) add("临时工作", { ...home, tool: v.tool, temporary: true });
   if (v.drive) add(v.drive + " 盘", { ...v, dirs: [] });
@@ -152,10 +160,10 @@ function crumbs() {
   bar.scrollLeft = bar.scrollWidth;
   $("#back").disabled = !cursor;
   $("#forward").disabled = cursor === stack.length - 1;
-  $("#up").disabled = !v.tool && !isDir() && !v.analysis && !v.drive;
+  $("#up").disabled = !v.tool && !isDir() && !v.analysis && !v.drive && !v.favorites;
 }
-const globalView = () => !here().tool && !here().drive && !isDir();
-function go(dest, offset = 0, changed = false) {
+
+function go(dest, offset = 0) {
   if (offset) cursor += offset;
   else if (JSON.stringify(here()) !== JSON.stringify(dest)) {
     stack.splice(++cursor, Infinity, dest);
@@ -167,7 +175,6 @@ function go(dest, offset = 0, changed = false) {
   sign = isDir() ? 1 : -1;
   $rows.scrollTop = 0;
   showView();
-  if (changed) readLinks().catch(showReadError);
 }
 function parent() {
   const v = here();
@@ -191,7 +198,8 @@ async function showView() {
   const id = ++seq;
   const current = here();
   const path = current.dirs.at(-1);
-  stats = globalView() ? globalStats : scopedStats.get(scopeKey()) || null;
+  stats = path ? scopedStats.get(scopeKey()) || null
+    : current.analysis ? globalStats : scopeReport(globalStats, roots());
   measured = new Map(
     (stats?.items || (!path ? globalStats?.items : null) || []).map((item) => [
       item.path.toLowerCase(),
@@ -223,25 +231,31 @@ async function readLinks() {
   links = await api("list");
   await showView();
 }
-async function refresh(force = false) {
-  if (refreshing) return;
+async function refresh(force = false, afterImport = false) {
+  if (refreshing) {
+    if (afterImport) pendingImportRefresh = true;
+    return;
+  }
   refreshing = true;
   $("#refresh").disabled = true;
   updateSnapshotTime();
   const view = here();
+  let finishProgress;
   try {
     links = await api("list");
-    if (!force) await showView();
+    if (!force || afterImport) await showView();
+    finishProgress = scanProgress();
     const report = await api(force ? "rescan" : "overview");
     globalStats = report;
+    if (report.saveFailed) notice("统计已完成，但文件增长起点保存失败，请检查可用空间。");
     diskReport = report.diskReport || null;
     if (force) {
       scopedStats.clear();
       folderListings.clear();
     }
     await showView();
-    const scope = view.dirs.at(-1) || view.drive;
-    if (force && (view.tool || scope)) {
+    const scope = view.dirs.at(-1);
+    if (force && !afterImport && scope) {
       scopedStats.set(
         scopeKey(view),
         await api(
@@ -256,9 +270,15 @@ async function refresh(force = false) {
   } catch (error) {
     showReadError(error);
   } finally {
+    finishProgress?.();
     refreshing = false;
-    $("#refresh").disabled = false;
-    updateSnapshotTime();
+    if (pendingImportRefresh) {
+      pendingImportRefresh = false;
+      await refresh(true, true);
+    } else {
+      $("#refresh").disabled = false;
+      updateSnapshotTime();
+    }
   }
 }
 function updateSnapshotTime() {
@@ -274,8 +294,9 @@ function roots() {
   const m = new Map(),
     v = here();
   for (const l of links) {
+    if (v.favorites && !isPinned(l)) continue;
     if (
-      !v.analysis &&
+      !v.favorites && !v.analysis &&
       (v.temporary ? !l.temporary : l.temporary && (v.tool || !v.drive))
     )
       continue;
@@ -444,11 +465,13 @@ $("#fold").onclick = () => {
 function render() {
   updateSnapshotTime();
   const analysis = !!here().analysis;
+  $("#pin").hidden = analysis || isDir();
   $("#analysis").hidden = !analysis;
   $("article").classList.toggle("analyzing", analysis);
   search.placeholder =
     here().analysis === "drives"
       ? "筛选盘符"
+      : here().analysis === "recent" ? "搜索项目或工具"
       : analysis
         ? "筛选目录和文件排行"
         : "搜索当前列表";
@@ -463,6 +486,7 @@ function render() {
     $("#detail").textContent = "仅统计已登记的工作目录";
     $("#detail").title = "";
     if (here().analysis === "drives") renderDisks();
+    else if (here().analysis === "recent") renderRecent();
     else renderAnalysis();
     return;
   }
@@ -504,6 +528,7 @@ function render() {
     const av = a[order] ?? "",
       bv = b[order] ?? "";
     return (
+      (!dir && Number(isPinned(b)) - Number(isPinned(a))) ||
       Number(b.dir) - Number(a.dir) ||
       sign *
         (["time", "usage"].includes(order)
@@ -546,7 +571,7 @@ function paintRows(scroll = false) {
           '"><span>' +
           (e.dir ? folder : glyph("E8A5")) +
           "<em>" +
-          esc(e.name) +
+          (!dir && isPinned(e) ? "★ " : "") + esc(e.name) +
           "</em></span><span>" +
           date(e.time) +
           "</span><span>" +
@@ -585,7 +610,8 @@ function updateEmpty(dir, q) {
   empty.hidden = !!shown.length;
   if (!shown.length) {
     empty.replaceChildren();
-    if (q || dir) empty.textContent = q ? "没有匹配的项目" : "此文件夹为空";
+    if (!q && !dir && here().favorites) empty.textContent = "选中工作目录，点击「收藏」即可在这里查看并置顶。";
+    else if (q || dir) empty.textContent = q ? "没有匹配的项目" : "此文件夹为空";
     else {
       empty.innerHTML =
         '<img src="brand.svg" width="80" alt=""><h2>把工作目录加入 AgentTree</h2><p><span id="autoIntro">可开启自动登记，也可以让 AI 登记当前项目。</span><br>只添加目录引用，文件保留在原位置。</p>';
@@ -631,6 +657,11 @@ function choose(i) {
   $("#copyPath").hidden = !selected && !isDir();
   $("#locate").disabled = !selected || selected.available === false;
   $("#remove").disabled = !selected || isDir();
+  const pin = $("#pin");
+  pin.disabled = !selected || isDir();
+  const pinned = selected && !isDir() && isPinned(selected);
+  pin.title = pinned ? "取消收藏和置顶" : "收藏并置顶";
+  pin.innerHTML = pinned ? glyph("E735") + "已收藏" : glyph("E734") + "收藏";
   $("#gitBtn").disabled = isDir()
     ? false
     : !selected || selected.available === false;
@@ -804,7 +835,8 @@ async function promptFor(mode) {
       if (!p) return;
       await api("add", t, p);
     } else if (mode === "remove") await api("remove", t, path);
-    go(mode === "remove" ? here() : home, 0, true);
+    go(mode === "remove" ? here() : home);
+    refresh(true, true);
   };
   dlg.showModal();
 }

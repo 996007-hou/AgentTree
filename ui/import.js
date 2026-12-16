@@ -8,9 +8,8 @@ let openHistory;
     filter = $("#historySearch"),
     error = $("#historyError"),
     counter = $("#historyCount");
-  let rows = [],
-    busy = false,
-    selectedTool = "";
+  let emptyCount = 0, duplicates = 0, rows = [],
+    busy = false;
   function update() {
     const visible = rows.filter((r) => !r.label.hidden);
     const n = visible.filter((r) => r.box.checked).length;
@@ -35,23 +34,9 @@ let openHistory;
   }
   filter.oninput = () => {
     const q = filter.value.trim().toLowerCase();
-    const only = $("#sidebarOnly").getAttribute("aria-pressed") === "true";
-    for (const r of rows)
-      r.label.hidden =
-        !r.text.includes(q) ||
-        (only && !r.project) ||
-        (selectedTool && r.tool !== selectedTool);
+    for (const r of rows) r.label.hidden = !r.text.includes(q);
     list.scrollTop = 0;
     update();
-  };
-  $("#sidebarOnly").onclick = () => {
-    const el = $("#sidebarOnly"),
-      on = el.getAttribute("aria-pressed") !== "true";
-    el.setAttribute("aria-pressed", on);
-    el.textContent = on
-      ? "已筛选 Codex 左侧项目 · 显示全部"
-      : "仅看 Codex 左侧项目";
-    filter.oninput();
   };
   all.onchange = () => {
     for (const r of rows) if (!r.label.hidden) r.box.checked = all.checked;
@@ -67,14 +52,9 @@ let openHistory;
     list.replaceChildren();
     filter.value = "";
   };
-  openHistory = async (tool = "") => {
+  openHistory = async () => {
     if (modal.open || busy) return;
-    selectedTool = tool;
-    $("#historyTitle").textContent = tool ? "批量登记 " + tool : "导入历史目录";
     error.textContent = "";
-    $("#sidebarOnly").hidden = true;
-    $("#sidebarOnly").setAttribute("aria-pressed", false);
-    $("#sidebarOnly").textContent = "仅看 Codex 左侧项目";
     update();
     list.textContent = "正在读取本地会话…";
     modal.showModal();
@@ -83,11 +63,12 @@ let openHistory;
     try {
       const data = await api("preview");
       if (!modal.open || modal.request !== request) return;
-      const items = tool
-        ? data.items.filter((item) => item.tool === tool)
-        : data.items;
+      const { items } = data;
       list.replaceChildren();
+      emptyCount = data.hiddenEmpty;
+      duplicates = data.duplicates;
       const messages = [];
+      if (duplicates) messages.push("已合并 " + duplicates + " 条重复记录。");
       if (data.errors.length)
         messages.push("暂时无法读取 " + data.errors.join("、"));
       if (data.hiddenEmpty)
@@ -98,7 +79,6 @@ let openHistory;
       if (!items.length)
         list.textContent =
           "暂无可新增的关联。已登记和已移除的目录不会重复列出。";
-      $("#sidebarOnly").hidden = !items.some((e) => e.project);
       rows = items.map(({ tool, path, project, temporary, name: title }) => {
         const label = document.createElement("label");
         label.innerHTML =
@@ -116,8 +96,7 @@ let openHistory;
           box: label.firstChild,
           tool,
           path,
-          project,
-          text: (tool + " " + path + " " + (title || "")).toLowerCase(),
+          text: (path + " " + (title || "")).toLowerCase(),
         };
       });
       filter.oninput();
@@ -140,16 +119,19 @@ let openHistory;
     try {
       const result = await api("import", "", JSON.stringify(picked));
       modal.close();
-      go(home, 0, true);
+      go(home);
       const skipped = picked.length - result.visible;
       notice(
         "已确认 " +
           result.visible +
-          " 条关联，去重后共 " +
-          result.roots +
-          " 个目录（同一路径合并）。" +
+          " 条关联。本次项目 " + result.projects + " 个，临时工作 " +
+          result.temporary + " 个，跨工具合并 " + result.merged +
+          " 条。预览跳过空目录关联 " + emptyCount + " 条，合并重复记录 " +
+          duplicates + " 条。索引共 " + result.roots + " 个目录。" +
           (skipped ? "另有 " + skipped + " 条未显示，请重新预览。" : ""),
       );
+      if (result.visible > 0) refresh(true, true);
+      else readLinks().catch(showReadError);
     } catch (e) {
       error.textContent = "导入未确认，请重试或重新预览。" + e;
     } finally {

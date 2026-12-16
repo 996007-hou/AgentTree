@@ -9,6 +9,7 @@
     <script src="analysis.js" defer></script>
     <link rel="stylesheet" href="disks.css" />
     <script src="disks.js" defer></script>
+    <script src="workspace.js" defer></script>
     <script src="app.js" defer></script>
     <script src="import.js" defer></script>
     <script src="settings.js" defer></script>
@@ -41,6 +42,7 @@
         <i>&#xE8CE;</i>Git
       </button>
       <b></b>
+      <button id="pin" disabled title="收藏并置顶"><i>&#xE734;</i>收藏</button>
       <button id="locate"><i>&#xE8DA;</i>定位原文件</button>
       <button id="remove"><i>&#xE738;</i>移除引用</button>
       <button id="theme" title="切换明暗主题"><i>&#xE708;</i></button>
@@ -51,6 +53,7 @@
     <main>
       <nav aria-label="目录树"></nav>
       <article>
+        <div id="progress" hidden><progress aria-label="已完成的目录"></progress><span></span></div>
         <button id="alert" hidden></button>
         <div id="notice" role="alert" hidden></div>
         <section id="analysis" hidden aria-label="空间分析"></section>
@@ -109,14 +112,11 @@
     </dialog>
     <dialog id="historyPicker" aria-labelledby="historyTitle">
       <h2 id="historyTitle">导入历史目录</h2>
-      <button type="button" id="sidebarOnly" hidden aria-pressed="false">
-        仅看 Codex 左侧项目
-      </button>
-      <p>勾选要加入首页的目录，再点击「导入所选」。已移除的关联保持隐藏。</p>
+      <p>勾选要登记的目录，临时工作会单独归类，再点击「导入所选」。已移除的关联保持隐藏。</p>
       <input
         id="historySearch"
         type="search"
-        placeholder="按目录、路径或工具筛选"
+        placeholder="搜索目录名称或路径"
         aria-label="筛选历史目录"
       />
       <div id="historyTools">
@@ -144,6 +144,12 @@
         </div>
         <div id="settingsBody">
           <section id="general">
+            <div class="pref">
+              <div><strong>重启后继续追踪文件增长</strong>
+                <small>下次完整统计时在本机保存登记范围、时间、文件标识和大小。范围改变后重新起算，关闭时清除保存的比较起点。</small>
+              </div>
+              <input type="checkbox" role="switch" id="keepGrowth" aria-label="重启后继续追踪文件增长" />
+            </div>
             <div class="pref">
               <div>
                 <strong>保留 24 小时占用排查记录</strong
@@ -202,7 +208,7 @@
             <div class="pref">
               <div>
                 <strong>后台检查间隔</strong
-                ><small>启动时统计一次。浏览期间按 F5 或点击刷新更新。</small>
+                ><small>启动和成功导入后自动统计。浏览期间按 F5 或点击刷新更新。</small>
               </div>
               <select id="interval" aria-label="原后台检查间隔" hidden>
                 <option value="10">10 秒</option>
@@ -270,7 +276,7 @@
             <details>
               <summary>磁盘空间突然减少，先看哪里？</summary>
               <p>
-                在「磁盘总览」对比可用空间和已登记目录的变化。再到「空间分析」查看文件增长排行，点击文件定位原件。退出程序或登记范围改变后，文件增量重新起算。
+                在「磁盘总览」对比可用空间和已登记目录的变化。再到「空间分析」查看文件增长排行，点击文件定位原件。可在常规设置开启跨重启追踪。登记范围改变后，文件增量重新起算。
               </p>
             </details>
             <details>

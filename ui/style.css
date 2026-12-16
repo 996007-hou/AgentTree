@@ -685,14 +685,6 @@ select {
 #historyPicker {
   width: 660px;
 }
-#sidebarOnly {
-  align-self: flex-start;
-  color: var(--accent);
-  margin: 0 0 6px;
-}
-#sidebarOnly[aria-pressed="true"] {
-  background: var(--active);
-}
 #historyPicker[open] {
   display: flex;
   flex-direction: column;
@@ -769,3 +761,30 @@ select {
 #historyActions {
   justify-content: flex-end;
 }
+
+#progress:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px;
+  font-size: 13px;
+  color: var(--sub);
+}
+#progress progress { width: 20%; accent-color: var(--accent); }
+#progress span, .timeline em, .driveChanges em {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: normal;
+}
+.timeline button {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr) 165px 95px;
+  width: 100%;
+  text-align: left;
+  border-left: 2px solid var(--line);
+  padding: 10px 14px;
+}
+.timeline time {color: var(--accent);}
+.timeline small:last-child {text-align: right;}
+#bar {overflow-x: auto;}

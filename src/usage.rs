@@ -1,6 +1,29 @@
 //! Windows metadata-only accounting. No file contents are read.
 mod batch;
 mod growth;
+mod saved;
+pub use saved::{keep_growth, set_keep_growth};
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct Progress {
+    total: usize,
+    done: usize,
+    files: usize,
+    active: HashMap<std::thread::ThreadId, (PathBuf, usize)>,
+}
+static PROGRESS: std::sync::LazyLock<Mutex<Progress>> = std::sync::LazyLock::new(Default::default);
+pub fn progress() -> Value {
+    let p = PROGRESS.lock().unwrap();
+    let files = p.files + p.active.values().map(|v| v.1).sum::<usize>();
+    let paths = p
+        .active
+        .values()
+        .map(|v| v.0.to_string_lossy())
+        .collect::<Vec<_>>();
+    json!({"files":files,"paths":paths,"total":p.total,"done":p.done})
+}
+
 use growth::{Baseline, Gains};
 use serde_json::{Value, json};
 use std::{
@@ -137,6 +160,15 @@ impl Group {
             self.gains.record(base, p, id, size);
         }
         self.files.insert(id, size);
+        if self.files.len().is_multiple_of(512)
+            && let Some(active) = PROGRESS
+                .lock()
+                .unwrap()
+                .active
+                .get_mut(&std::thread::current().id())
+        {
+            active.1 = self.files.len();
+        }
         self.disk.push(size.disk, id, p);
         self.logical.push(size.logical, id, p);
     }
@@ -204,6 +236,12 @@ struct Snapshot {
 }
 impl Snapshot {
     fn scan(path: &Path, children: bool, watch: Option<Watch>, base: Option<&Baseline>) -> Self {
+        let worker = std::thread::current().id();
+        PROGRESS
+            .lock()
+            .unwrap()
+            .active
+            .insert(worker, (path.to_owned(), 0));
         let mut groups = Vec::new();
         let mut skipped = 0;
         let available = path.is_dir();
@@ -221,6 +259,12 @@ impl Snapshot {
             }
         } else {
             groups.push((path.to_owned(), Group::walk(path, true, base)))
+        }
+        {
+            let mut p = PROGRESS.lock().unwrap();
+            p.active.remove(&worker);
+            p.done += 1;
+            p.files += groups.iter().map(|(_, g)| g.files.len()).sum::<usize>();
         }
         Self {
             watch,
@@ -248,6 +292,15 @@ impl Cache {
     }
     // Top-level paths are already filtered to the active tool and drive.
     pub fn poll(&mut self, paths: &[PathBuf], children: bool, force: bool) -> Option<Value> {
+        self.poll_inner(paths, children, force, None)
+    }
+    fn poll_inner(
+        &mut self,
+        paths: &[PathBuf],
+        children: bool,
+        force: bool,
+        restored: Option<Baseline>,
+    ) -> Option<Value> {
         if children != self.children {
             self.sources.clear();
             self.children = children;
@@ -257,7 +310,7 @@ impl Cache {
             || active.len() != self.sources.len()
             || self.sources.keys().any(|p| !active.contains(p))
         {
-            self.base = None;
+            self.base = restored;
         }
         let mut changed = force || active.len() != self.sources.len();
 
@@ -288,6 +341,10 @@ impl Cache {
         // Limit parallel directory enumeration. No per-file tasks, and no
         // workers at all for idle polls or single-root updates.
         let base = self.base.as_ref();
+        *PROGRESS.lock().unwrap() = Progress {
+            total: jobs.len(),
+            ..Default::default()
+        };
         if jobs.len() > 1 {
             let workers = jobs.len().min(3);
             let pending = std::sync::Mutex::new(jobs);
@@ -357,6 +414,8 @@ impl Cache {
         }
         let mut owners: HashMap<Identity, (Option<&PathBuf>, Size)> = HashMap::new();
         let mut rows = HashMap::new();
+        // Keep membership only for multiply referenced files, then collapse equal sets.
+        let mut overlaps = HashMap::<Identity, Vec<&PathBuf>>::new();
         let mut by_drive = HashMap::<String, u64>::new();
         let mut skipped = 0;
         let mut unwatched = 0;
@@ -386,13 +445,32 @@ impl Cache {
                     sum.add(size);
                     owners
                         .entry(id)
-                        .and_modify(|o| o.0 = None)
+                        .and_modify(|o| {
+                            if self.track {
+                                let paths = overlaps.entry(id).or_default();
+                                if let Some(first) = o.0 {
+                                    paths.push(first);
+                                }
+                                paths.push(path);
+                            }
+                            o.0 = None;
+                        })
                         .or_insert_with(|| {
                             *drive_bytes += size.disk;
                             (Some(path), size)
                         });
                 }
-                rows.insert(path, (sum, Size::default(), group.skipped));
+                rows.insert(
+                    path,
+                    (
+                        sum,
+                        Size::default(),
+                        group.skipped,
+                        group.links,
+                        group.files.len(),
+                        source.watch.is_none(),
+                    ),
+                );
             }
         }
         let mut total = Size::default();
@@ -405,8 +483,18 @@ impl Cache {
                 shared.add(*size)
             }
         }
-        let items=rows.into_iter().map(|(p,(size,exclusive,missing))|{
-            json!({"path":p.to_string_lossy(),"size":size.value(),"exclusive":exclusive.value(),"skipped":missing})
+        let mut sets = HashMap::<Vec<&PathBuf>, (Size, usize)>::new();
+        for (id, paths) in overlaps {
+            let entry = sets.entry(paths).or_default();
+            entry.0.add(owners[&id].1);
+            entry.1 += 1;
+        }
+        let overlaps = sets
+            .into_iter()
+            .map(|(paths, (size, count))| json!({"paths":paths,"size":size.value(),"count":count}))
+            .collect::<Vec<_>>();
+        let items=rows.into_iter().map(|(p,(size,exclusive,missing,links,count,unwatched))|{
+            json!({"path":p.to_string_lossy(),"size":size.value(),"exclusive":exclusive.value(),"skipped":missing,"links":links,"count":count,"unwatched":unwatched})
         }).collect::<Vec<_>>();
         let top = |files: Largest| {
             files
@@ -423,7 +511,7 @@ impl Cache {
                 .get_or_insert_with(|| Baseline::new(&owners, total));
             growth = base.compare(&self.sources, &owners, total);
         }
-        json!({"byDrive":by_drive,"growth":growth,"total":total.value(),"shared":shared.value(),"count":owners.len(),"skipped":skipped,"items":items,"unwatched":unwatched,
+        json!({"overlaps":overlaps,"byDrive":by_drive,"growth":growth,"total":total.value(),"shared":shared.value(),"count":owners.len(),"skipped":skipped,"items":items,"unwatched":unwatched,
             "incomplete":skipped>links,"largest":{"disk":top(disk),"logical":top(logical)}})
     }
 }

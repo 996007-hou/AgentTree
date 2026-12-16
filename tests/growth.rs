@@ -87,3 +87,44 @@ fn missing_directory_never_becomes_a_false_drop() {
         2
     );
 }
+
+#[test]
+fn optional_baseline_survives_restart_and_resets_on_scope_change() {
+    use agenttree::usage::{keep_growth, set_keep_growth};
+    let root = tempdir().unwrap();
+    let other = tempdir().unwrap();
+    let db_path = other.path().join("index.sqlite");
+    let roots = [root.path().to_owned()];
+    let f = root.path().join("example");
+    fs::write(&f, [1; 32]).unwrap();
+    let first = {
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        assert!(!keep_growth(&db).unwrap());
+        set_keep_growth(&db, true).unwrap();
+        Cache::tracking().scan_registered(&db, &roots).unwrap()
+    };
+    fs::write(&f, [1; 96]).unwrap();
+    let db = rusqlite::Connection::open(db_path).unwrap();
+    let next = Cache::tracking().scan_registered(&db, &roots).unwrap();
+    assert_eq!(first["growth"]["at"], next["growth"]["at"]);
+    assert_eq!(next["growth"]["added"]["logical"], 64);
+    let drive = roots[0].to_string_lossy()[..2].to_ascii_uppercase();
+    assert_eq!(next["growth"]["drives"][drive]["logical"][0]["bytes"], 64);
+    let child = root.path().join("nested");
+    fs::create_dir(&child).unwrap();
+    fs::write(child.join("item"), [1; 5]).unwrap();
+    let changed = Cache::tracking()
+        .scan_registered(&db, &[roots[0].clone(), child])
+        .unwrap();
+    assert_eq!(changed["growth"]["added"]["logical"], 0);
+    assert_eq!(changed["overlaps"][0]["count"], 1);
+    assert_eq!(changed["overlaps"][0]["size"]["logical"], 5);
+    set_keep_growth(&db, false).unwrap();
+    assert!(!keep_growth(&db).unwrap());
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM growth_base_v1", [], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+}

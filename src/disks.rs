@@ -36,10 +36,12 @@ mod tests {
         s.update(&report("D:/a", 22));
         let next = s.record(&mut db, DAY + 1, drive("a", 100, 50))?;
         assert_eq!(next[0]["change"], 7);
+        assert_eq!(next[0]["history"][0]["comparable"], true);
         assert_eq!(next[0]["history"][0]["free"], 60);
         s.update(&report("D:/b", 25));
         let changed = s.record(&mut db, DAY + BUCKET, drive("a", 100, 40))?;
         assert!(changed[0]["change"].is_null());
+        assert_eq!(changed[0]["history"][0]["comparable"], false);
         assert_eq!(changed[0]["history"].as_array().unwrap().len(), 1);
         for (id, total) in [("b", 100), ("a", 200)] {
             let reset = s.record(&mut db, DAY + 2 * BUCKET, drive(id, total, 30))?;
@@ -168,7 +170,8 @@ impl Sampler {
             };
             let entry = self.work.entry(drive.clone()).or_default();
             entry.paths.push(crate::key(path));
-            entry.incomplete |= item["skipped"].as_u64().unwrap_or(0) > 0;
+            entry.incomplete |=
+                item["skipped"].as_u64().unwrap_or(0) > item["links"].as_u64().unwrap_or(0);
             entry.bytes = report["byDrive"][drive].as_i64().unwrap_or_default();
         }
         for entry in self.work.values_mut() {
@@ -225,8 +228,9 @@ impl Sampler {
                         same = true;
                         continue;
                     }
-                    same &= r.get::<_, i64>(4)? == scope;
-                    history.push(json!({"ms":r.get::<_,i64>(0)?,"free":r.get::<_,i64>(2)?,"workspace":r.get::<_,Option<i64>>(3)?}));
+                    let comparable = r.get::<_, i64>(4)? == scope;
+                    same &= comparable;
+                    history.push(json!({"comparable":comparable,"ms":r.get::<_,i64>(0)?,"free":r.get::<_,i64>(2)?,"workspace":r.get::<_,Option<i64>>(3)?}));
                 }
             }
             let change = history

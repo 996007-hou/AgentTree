@@ -119,7 +119,7 @@ function renderAnalysis() {
         },
         "focusGrowth",
       );
-      focus.title = "查看本次运行以来该目录的文件增长";
+      focus.title = "查看比较起点以来该目录的文件增长";
     }
   }
   const largest = $("#largest");
@@ -148,7 +148,7 @@ function drawFileGrowth(match) {
   if (!Object.hasOwn(data.roots, growthRoot)) growthRoot = "";
   const plus = data.added[metric],
     minus = data.removed[metric];
-  box.innerHTML = `<h3>文件增长 <small>本次运行 · 自 ${stamp(data.at)} 起 · 前 10 项</small>
+  box.innerHTML = `<h3>文件增长 <small>自 ${date(data.at)} 起 · 前 10 项</small>
     <select id="growthRoot" aria-label="筛选文件增长目录"><option value="">全部工作目录</option></select></h3>
     <div class="growthTotals">全部目录
       <span class="increase">增加 ${size(plus)}</span>

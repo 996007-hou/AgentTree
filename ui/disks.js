@@ -122,6 +122,7 @@ function renderDisks() {
       () => openPressure(letter),
       "inspectDrive",
     );
+    driveChanges(el, row, at);
     list.append(el);
   }
   if (!list.children.length)
@@ -133,4 +134,50 @@ function renderDisks() {
     "折线显示近 24 小时内已记录的可用空间。减少可能来自任何应用。目录范围改变或记录不足时，变化显示为「—」。";
   area.append(note);
   area.scrollTop = scroll;
+}
+
+function largestDrop(row, at) {
+  const points = [...row.history, {ms: at, free: row.free, workspace: row.workspace,
+    comparable: !row.incomplete}];
+  let worst = null;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    const drop = a.free - b.free;
+    if (drop <= (worst?.drop || 0)) continue;
+    const net = a.comparable && b.comparable && a.workspace != null && b.workspace != null
+      ? b.workspace - a.workspace : null;
+    worst = {start: a.ms, end: b.ms, drop, net};
+  }
+  return worst;
+}
+
+function driveChanges(el, row, at) {
+  const worst = largestDrop(row, at);
+  const growth = globalStats?.growth;
+  const files = growth?.drives[row.letter]?.disk || [];
+  if (!worst && !files.length) return;
+  const box = document.createElement("div");
+  box.className = "driveChanges";
+  if (worst) {
+    const { start, end, drop, net } = worst;
+    box.textContent = "最大单次下降 " + size(drop) + " · " + stamp(start) + " 至 " + stamp(end) +
+      (net == null ? " · 目录范围或数据不可比，无法拆分" :
+        " · 已登记目录净变化 " + deltaText(net) + " · 未解释差额 " + deltaText(drop - net));
+  }
+  if (files.length) {
+    const details = document.createElement("details");
+    details.open = !!worst;
+    const summary = document.createElement("summary");
+    summary.textContent = "本盘增长文件 · 自 " + date(growth.at) + " 起（独立比较时段）";
+    details.append(summary);
+    for (const file of files) {
+      const row = button(details, "<em>" + esc(file.path) + "</em><strong>+" + size(file.bytes) +
+        "</strong>" + glyph("E8DA"), () => api("locate", "", file.path));
+      row.title = "定位 " + file.path;
+    }
+    box.append(details);
+  } else if (worst) {
+    box.append(" · 暂无可对比的增长文件");
+  }
+  el.append(box);
 }

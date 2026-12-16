@@ -5,9 +5,9 @@ use super::*;
 type Owners<'a> = HashMap<Identity, (Option<&'a PathBuf>, Size)>;
 
 pub(super) struct Baseline {
-    at: i64,
-    files: HashMap<Identity, Size>,
-    total: Size,
+    pub(super) at: i64,
+    pub(super) files: HashMap<Identity, Size>,
+    pub(super) total: Size,
 }
 
 impl Size {
@@ -79,10 +79,17 @@ impl Baseline {
         total: Size,
     ) -> Value {
         let mut all = Gains::default();
+        let mut drives = HashMap::<String, Gains>::new();
         let mut roots = serde_json::Map::new();
         for source in sources.values() {
             for (path, group) in &source.groups {
                 all.merge(&group.gains);
+                if let Some(drive) = path.to_string_lossy().get(..2) {
+                    drives
+                        .entry(drive.to_ascii_uppercase())
+                        .or_default()
+                        .merge(&group.gains);
+                }
                 roots.insert(path.to_string_lossy().into_owned(), group.gains.rows(self));
             }
         }
@@ -94,6 +101,10 @@ impl Baseline {
         let mut combined = self.total;
         combined.add(added);
         let removed = combined.gain(total);
-        json!({"at":self.at,"added":added.value(),"removed":removed.value(),"top":all.rows(self),"roots":roots})
+        let drives = drives
+            .into_iter()
+            .map(|(k, v)| (k, v.rows(self)))
+            .collect::<serde_json::Map<_, _>>();
+        json!({"drives":drives,"at":self.at,"added":added.value(),"removed":removed.value(),"top":all.rows(self),"roots":roots})
     }
 }

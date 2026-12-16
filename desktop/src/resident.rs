@@ -71,6 +71,9 @@ pub fn settings(change: Option<&str>) -> Result<Value> {
         let mut db = index()?;
         let tx = db.transaction()?;
         next.save(&tx)?;
+        if let Some(on) = input["keepGrowth"].as_bool() {
+            agenttree::usage::set_keep_growth(&tx, on)?;
+        }
         if let Some(on) = input["recordMemory"].as_bool() {
             agenttree::pressure::set_enabled(&tx, on)?;
         }
@@ -96,7 +99,7 @@ pub fn settings(change: Option<&str>) -> Result<Value> {
         SINCE.store(since, SeqCst);
     }
     Ok(
-        json!({"recordMemory":agenttree::pressure::enabled(&index()?)?,"version":env!("CARGO_PKG_VERSION"),"webview":tauri::webview_version().ok(),"automatic":SINCE.load(SeqCst)>0,"tray":prefs.tray,"threshold":prefs.threshold_mb,"interval":prefs.interval,"startup":autostart(None).unwrap_or(false),"canStart":initial.is_ok()}),
+        json!({"keepGrowth":agenttree::usage::keep_growth(&index()?)?,"recordMemory":agenttree::pressure::enabled(&index()?)?,"version":env!("CARGO_PKG_VERSION"),"webview":tauri::webview_version().ok(),"automatic":SINCE.load(SeqCst)>0,"tray":prefs.tray,"threshold":prefs.threshold_mb,"interval":prefs.interval,"startup":autostart(None).unwrap_or(false),"canStart":initial.is_ok()}),
     )
 }
 
