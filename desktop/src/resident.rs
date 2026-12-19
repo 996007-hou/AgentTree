@@ -230,6 +230,8 @@ pub fn on_close() {
 }
 
 pub fn install(app: &mut tauri::App) -> Result<()> {
+    agenttree::backup::before_upgrade(env!("CARGO_PKG_VERSION"))?;
+    agenttree::backup::startup()?;
     let db = index()?;
     agenttree::pressure::init(&db)?;
     *PREFS.lock().unwrap() = Preferences::load(&db)?;

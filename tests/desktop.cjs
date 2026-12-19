@@ -75,7 +75,7 @@ const { chromium } = require("playwright-core"),
       };
       window.__TAURI__ = {
         core: {
-          invoke: async (_, { action }) => {
+          invoke: async (_, { action, path }) => {
             ops.push(action);
             if (action === "rescan" || action === "overview") {
               await new Promise((r) => setTimeout(r, 650));
@@ -95,6 +95,11 @@ const { chromium } = require("playwright-core"),
               wholeDiskScan: { failed: [], files: 10, drives: [{ letter: "C:", at: now, previousAt: now - 60000,
                 unreadable: 0, links: 0, rows: [{ path: "C:\\Demo", bytes: 300, growth: 200 }] }] },
               wholeDiskProgress: { drive: "C:", files: 10 },
+              wholeDiskCompare: { failed: [], drives: [{ letter: "C:", at: now, previousAt: now - 60000, unreadable: 0, links: 0, rows: [{ path: path ? "C:\\Demo\\Child" : "C:\\Demo", bytes: 300, growth: 200 }] }] },
+              wholeDiskFiles: [{ path: "C:\\Demo\\large.bin", bytes: 100, time: now }],
+              backupList: [{name:"AgentTree-demo.sqlite", bytes: 100, time: now}],
+              backupCreate: {name:"AgentTree-demo.sqlite"},
+              checkUpdate: {current:"0.9.9",latest:"v1.0.0",available:true,notes:"Demo release"},
               import: {
                 visible: 3,
                 temporary: 1,
@@ -243,6 +248,12 @@ const { chromium } = require("playwright-core"),
     await p.locator(".wholeDiskControls button").first().click();
     await p.waitForSelector(".wholeDiskRow");
     assert.match(await p.innerText(".wholeDiskRow"), /\+200 B/);
+    await p.selectOption(".wholeDiskControls select", "7");
+    await p.waitForFunction(() => !document.querySelector(".wholeDiskControls select").disabled);
+    await p.getByRole("button", {name:"查看子目录"}).first().click();
+    await p.waitForFunction(() => document.querySelector("#analysis").innerText.includes("large.bin"));
+    await p.getByRole("button", {name:"返回全盘"}).click();
+    await p.waitForFunction(() => !document.querySelector(".wholeDiskControls select").disabled);
     await nav("空间分析");
     assert.equal(
       await p.evaluate(
@@ -296,6 +307,14 @@ const { chromium } = require("playwright-core"),
     await p.waitForTimeout(100);
     assert.equal(await p.innerText("#notice"), "error");
     await p.click("#settingsBtn");
+    await p.locator('[data-panel="maintenance"]').click();
+    await p.waitForSelector("#backupList .pref");
+    await p.click("#backupNow");
+    await p.waitForFunction(() => document.querySelector("#backupStatus").innerText.includes("备份完成"));
+    await p.click("#checkUpdate");
+    await p.waitForSelector("#openRelease:visible");
+    assert.match(await p.innerText("#updateStatus"), /v1\.0\.0/);
+    await p.locator('[data-panel="general"]').click();
     await p.check("#keepGrowth");
     await p.click("#savePrefs");
     await p.reload();

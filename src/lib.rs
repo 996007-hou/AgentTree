@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 use url::Url;
+pub mod backup;
 pub mod catalog;
 #[cfg(windows)]
 pub mod disks;
@@ -31,13 +32,18 @@ pub const TOOLS: [&str; 6] = [
     "VS Code",
 ];
 
-pub fn index() -> Result<Connection> {
+pub fn data_root() -> Result<PathBuf> {
     use std::env;
     let root = env::var_os("AGENTTREE_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("AgentTree")))
         .ok_or("请设置 AGENTTREE_HOME")?;
+    Ok(root)
+}
+
+pub fn index() -> Result<Connection> {
+    let root = data_root()?;
     std::fs::create_dir_all(&root)?;
     let c = Connection::open(root.join("index.sqlite"))?;
     init(&c)?;

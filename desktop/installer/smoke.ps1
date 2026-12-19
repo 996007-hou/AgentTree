@@ -13,6 +13,8 @@ $install = "$root\Programs\AgentTree"
 $exe = "$install\agenttree-desktop.exe"
 $marker = "$install\keep.txt"
 $expected = (Get-FileHash -LiteralPath "$build\agenttree-desktop.exe").Hash
+$previousDataHome = $env:AGENTTREE_HOME
+$env:AGENTTREE_HOME = "$root\AgentTreeData"
 function Invoke-AgentTreeInstaller([string]$File, [string]$Arguments) {
     $process = Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru -Wait
     if ($process.ExitCode -ne 0) { throw "Installer failed with code $($process.ExitCode)" }
@@ -25,7 +27,12 @@ if ($FromVersion) {
     if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $FromVersion) { throw "Old version missing" }
 }
 Set-Content -LiteralPath "$root\index-marker.txt" -Value "keep"
+$registration = Start-Process -FilePath "$build\agenttree-desktop.exe" -ArgumentList 'register','Codex' -WorkingDirectory $root -WindowStyle Hidden -PassThru -Wait
+if ($registration.ExitCode -ne 0) { throw 'Could not create isolated index' }
+$indexHash = (Get-FileHash -LiteralPath "$env:AGENTTREE_HOME\index.sqlite").Hash
 Invoke-AgentTreeInstaller $setup "/S /D=$install"
+if (!(Get-ChildItem -LiteralPath "$env:AGENTTREE_HOME\backups" -Filter '*-upgrade.sqlite' -File)) { throw 'Upgrade backup missing' }
+if ((Get-FileHash -LiteralPath "$env:AGENTTREE_HOME\index.sqlite").Hash -ne $indexHash) { throw 'Existing index changed during installation' }
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $expected) { throw "Payload mismatch" }
 $license = "$install\AgentTree-LICENSE.txt"
 if ((Get-FileHash -LiteralPath $license).Hash -ne (Get-FileHash -LiteralPath "$desktop\..\LICENSE").Hash) { throw "License mismatch" }
@@ -38,4 +45,5 @@ if (Test-Path -LiteralPath $exe) { throw "Application still installed" }
 if (Test-Path -LiteralPath $license) { throw "License still installed" }
 if ((Get-Content -LiteralPath "$root\index-marker.txt") -ne "keep") { throw "Marker outside installation changed" }
 if ((Get-Content -LiteralPath $marker) -ne "keep") { throw "User file was changed" }
+$env:AGENTTREE_HOME = $previousDataHome
 Write-Output "Isolated install, reinstall and uninstall passed."

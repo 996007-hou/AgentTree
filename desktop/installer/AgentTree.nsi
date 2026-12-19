@@ -39,6 +39,23 @@ FunctionEnd
 
 Section "AgentTree"
   SetShellVarContext current
+  !ifdef SANDBOX_TEST
+    ReadEnvStr $0 "AGENTTREE_HOME"
+    StrCmp $0 "" skipBackup
+  !endif
+    InitPluginsDir
+    SetOutPath "$PLUGINSDIR"
+    File /oname=backup-helper.exe "..\target\release\${APP}"
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\backup-helper.exe" --backup-before-upgrade' $0
+    IfErrors backupFailed
+    StrCmp $0 0 backupReady
+    backupFailed:
+      Abort "本地数据备份失败，请检查索引读写权限和可用空间后重试。"
+    backupReady:
+  !ifdef SANDBOX_TEST
+    skipBackup:
+  !endif
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File "..\target\release\${APP}"

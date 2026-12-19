@@ -743,6 +743,7 @@ $("#theme").onclick = () => {
   const dark = !document.documentElement.classList.contains("dark");
   theme(dark);
   localStorage.theme = dark ? "dark" : "light";
+  persistUiState();
 };
 document.onkeydown = (e) => {
   if ($("dialog[open]")) return;
@@ -870,4 +871,4 @@ $("#extras").addEventListener("beforetoggle", (event) => {
   $("#extras").style.top = rect.bottom + 5 + "px";
 });
 $("#extras").addEventListener("click", () => $("#extras").hidePopover(), true);
-document.addEventListener("DOMContentLoaded", () => refresh(), {once:true});
+document.addEventListener("DOMContentLoaded", async () => { if (await initializeUiState()) refresh(); }, {once:true});

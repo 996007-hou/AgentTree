@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod git;
 mod resident;
+mod updates;
 use agenttree::{Result, index, key, list};
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -86,7 +87,36 @@ fn recent_times() -> std::collections::HashMap<(String, String), Vec<i64>> {
 fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
     let mut db = index()?;
     match action {
+        "backupList" => agenttree::backup::list(),
+        "backupCreate" => agenttree::backup::make(&db, path),
+        "backupRestore" => {
+            agenttree::backup::queue(path)?;
+            Ok(Value::Null)
+        }
+        "saveUiState" => {
+            agenttree::backup::save_ui(&db, path)?;
+            Ok(Value::Null)
+        }
+        "restoredUiState" => agenttree::backup::restored_ui(&db),
+        "ackRestoredUi" => {
+            agenttree::backup::acknowledge(&db)?;
+            Ok(Value::Null)
+        }
+        "checkUpdate" => updates::check(),
+        "openRelease" => updates::open_release(),
         "wholeDiskLatest" => agenttree::whole_disk::latest(&db),
+        "wholeDiskCompare" => agenttree::whole_disk::compare(&db, tool, path),
+        "wholeDiskFiles" => agenttree::whole_disk::files(&db, path),
+        "wholeDiskOpen" => {
+            let folder = agenttree::whole_disk::recorded_folder(&db, path)?;
+            Command::new(
+                PathBuf::from(env::var_os("SystemRoot").ok_or("无法定位 Windows")?)
+                    .join("explorer.exe"),
+            )
+            .arg(folder)
+            .spawn()?;
+            Ok(Value::Null)
+        }
         "wholeDiskScan" => agenttree::whole_disk::scan(&mut db),
         "wholeDiskProgress" => Ok(agenttree::whole_disk::progress()),
         "wholeDiskCancel" => {
@@ -389,6 +419,15 @@ fn sidebar_projects() -> Result<Vec<agenttree::Entry>> {
 
 fn main() {
     let args: Vec<_> = env::args().collect();
+    if args.get(1).is_some_and(|s| s == "--backup-before-upgrade") {
+        std::process::exit(
+            if agenttree::backup::before_upgrade(env!("CARGO_PKG_VERSION")).is_ok() {
+                0
+            } else {
+                1
+            },
+        );
+    }
     if args.get(1).is_some_and(|s| s == "import-codex-projects") {
         let result =
             sidebar_projects().and_then(|entries| agenttree::import(&mut index()?, &entries));

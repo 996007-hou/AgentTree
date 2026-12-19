@@ -132,8 +132,11 @@
 .wholeDiskDrive { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 12px 0; }
 .wholeDiskDrive h3 { margin: 0 0 6px; }
 .wholeDiskDrive > small { display: block; color: var(--sub); margin-bottom: 10px; }
-.wholeDiskRow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding: 5px 0; }
+.wholeDiskRow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding: 5px 0; }
 .wholeDiskRow > span { overflow-wrap: anywhere; }
 .wholeDiskRow > div { display: grid; justify-items: end; white-space: nowrap; }
 .wholeDiskRow strong { color: var(--accent); }
 .wholeDiskRow small { color: var(--sub); }
+.wholeDiskBar { display: block; width: 112px; height: 5px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.wholeDiskBar > span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.wholeDiskBar > .decrease { background: #25856b; }

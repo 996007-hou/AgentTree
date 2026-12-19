@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 AgentTree helps Windows users who switch between AI coding tools find recent work folders and see which ones are taking up disk space.
 
-**Local only.** AgentTree reads session databases in read-only mode, works offline and sends no telemetry. A tool association does not identify who changed a file. For English, open ⚙ → 常规设置 → Language / 中文, select English and click 保存.
+**Local data.** AgentTree reads session databases in read-only mode, works offline and sends no telemetry. The optional update check requests public release information from GitHub. A tool association does not identify who changed a file. For English, open ⚙ → 常规设置 → Language / 中文, select English and click 保存.
 
 ![AgentTree showing example projects and disk usage](docs/home-en.png)
 

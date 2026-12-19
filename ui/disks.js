@@ -1,6 +1,23 @@
 let diskReport = null;
 let wholeDiskReport = null, wholeDiskLoaded = false, wholeDiskBusy = false, wholeDiskLoading = false;
 let wholeDiskProgress = "";
+let wholeDiskRange = "last", wholeDiskScope = "", wholeDiskFiles = [], wholeDiskDetailToken = 0;
+
+async function compareWholeDisk(scope = wholeDiskScope) {
+  const request = ++wholeDiskDetailToken;
+  wholeDiskScope = scope; wholeDiskFiles = [];
+  wholeDiskLoading = true;
+  if (here().analysis === "wholeDisk") renderWholeDisk();
+  try {
+    const report = await api("wholeDiskCompare", wholeDiskRange, scope);
+    if (request !== wholeDiskDetailToken) return;
+    wholeDiskReport = report;
+    if (scope) {
+      try { const rows = await api("wholeDiskFiles", "", scope); if (request === wholeDiskDetailToken) wholeDiskFiles = rows; } catch {}
+    }
+  } catch (e) { if (request === wholeDiskDetailToken) wholeDiskProgress = String(e); }
+  finally { if (request === wholeDiskDetailToken) { wholeDiskLoading = false; if (here().analysis === "wholeDisk") renderWholeDisk(); } }
+}
 
 function renderWholeDisk() {
   const area = $("#analysis"), scroll = area.scrollTop;
@@ -11,6 +28,19 @@ function renderWholeDisk() {
   controls.className = "wholeDiskControls";
   const scan = button(controls, tr(wholeDiskReport ? "再次扫描" : "建立扫描起点"), scanWholeDisk, "primary");
   scan.disabled = wholeDiskBusy || wholeDiskLoading;
+  const range = document.createElement("select");
+  range.setAttribute("aria-label", tr("比较范围"));
+  for (const [value,label] of [["last","上次扫描"],["7","近 7 天"],["30","近 30 天"]]) range.add(new Option(tr(label), value));
+  range.value = wholeDiskRange; range.disabled = wholeDiskBusy || wholeDiskLoading || !wholeDiskReport;
+  range.onchange = () => { wholeDiskRange = range.value; compareWholeDisk(); };
+  controls.append(range);
+  if (wholeDiskScope) {
+    button(controls, tr("返回全盘"), () => compareWholeDisk(""));
+    const parent = wholeDiskScope.replace(/\\[^\\]+\\?$/, "");
+    if (parent && parent.length > 2) button(controls, tr("返回上级目录"), () => compareWholeDisk(parent));
+    button(controls, tr("定位目录"), () => api("wholeDiskOpen", "", wholeDiskScope));
+    const label = document.createElement("span"); label.textContent = wholeDiskScope; controls.append(label);
+  }
   if (wholeDiskBusy) button(controls, tr("取消扫描"), async () => {
     await api("wholeDiskCancel");
   });
@@ -48,23 +78,41 @@ function renderWholeDisk() {
       " · " + drive.unreadable.toLocaleString() + tr(" 项无法读取") + " · " + drive.links.toLocaleString() + tr(" 项联接已跳过");
     section.append(heading, period);
     if (!matches.length) section.append(document.createTextNode(" · " + tr("没有可比较的增长目录")));
+    const largest = Math.max(1, ...matches.map(row => Math.abs(row.growth ?? row.bytes)));
     for (const row of matches) {
       const line = document.createElement("div");
       line.className = "wholeDiskRow";
       const path = document.createElement("span"), figures = document.createElement("div");
       const amount = document.createElement("strong");
       path.textContent = path.title = row.path;
-      amount.textContent = row.growth == null ? size(row.bytes) + (row.unreadable ? " *" : "") : "+" + size(row.growth);
+      amount.textContent = row.growth == null ? size(row.bytes) + (row.unreadable ? " *" : "") : deltaText(row.growth);
       amount.title = tr("当前大小 ") + size(row.bytes) + (row.unreadable ? " · " + tr("部分项目未计入") : "");
       figures.append(amount);
+      const bar = document.createElement("span"); bar.className = "wholeDiskBar";
+      const fill = document.createElement("span"); fill.className = (row.growth ?? 0) < 0 ? "decrease" : "";
+      fill.style.width = `${Math.min(100, Math.abs(row.growth ?? row.bytes) / largest * 100)}%`;
+      bar.append(fill); figures.append(bar);
       if (row.growth != null) {
         const current = document.createElement("small");
         current.textContent = tr("当前大小 ") + size(row.bytes);
         figures.append(current);
       }
       line.append(path, figures);
+      button(line, tr("查看子目录"), () => compareWholeDisk(row.path));
       button(line, tr("复制路径"), () => copy(row.path));
       section.append(line);
+    }
+    area.append(section);
+  }
+  if (wholeDiskScope) {
+    const section = document.createElement("section"); section.className = "wholeDiskDrive";
+    const title = document.createElement("h3"); title.textContent = tr("当前目录大文件"); section.append(title);
+    const note = document.createElement("small"); note.textContent = tr("当前直接文件大小和修改时间，无法据此确定文件增长量或写入者。"); section.append(note);
+    for (const file of wholeDiskFiles) {
+      const row = document.createElement("div"); row.className = "wholeDiskRow";
+      const label = document.createElement("span"); label.textContent = file.path; label.title = file.path;
+      const info = document.createElement("span"); info.textContent = size(file.bytes) + " · " + date(file.time);
+      row.append(label, info); button(row, tr("复制路径"), () => copy(file.path)); section.append(row);
     }
     area.append(section);
   }
@@ -87,6 +135,7 @@ async function scanWholeDisk() {
   }, 750);
   try {
     wholeDiskReport = await api("wholeDiskScan");
+    wholeDiskScope = ""; wholeDiskRange = "last"; wholeDiskFiles = [];
     wholeDiskLoaded = true;
     wholeDiskProgress = tr("扫描完成");
   } catch (error) {

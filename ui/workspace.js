@@ -40,6 +40,7 @@ document.querySelector("#pin").onclick = () => {
   if (pins.has(key)) pins.delete(key);
   else pins.add(key);
   localStorage.setItem("favorites", JSON.stringify([...pins]));
+  persistUiState();
   $rows.scrollTop = 0;
   showView();
 };
@@ -153,9 +154,9 @@ function attachColumnResize(cols, inside) {
     const resize = (px, save) => {
       const value = Math.max(72, Math.min(2400, Math.round(px)));
       apply(value);
-      if (save) localStorage.setItem(key, String(value));
+      if (save) { localStorage.setItem(key, String(value)); persistUiState(); }
     };
-    const reset = () => { localStorage.removeItem(key); apply(0); };
+    const reset = () => { localStorage.removeItem(key); persistUiState(); apply(0); };
     grip.ondblclick = reset;
     grip.onkeydown = (e) => {
       if (e.key === "Enter") reset();

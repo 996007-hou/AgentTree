@@ -141,10 +141,20 @@
         </div>
         <div id="settingsTabs" class="metrics">
           <button type="button" data-panel="general">常规设置</button>
+          <button type="button" data-panel="maintenance">备份与更新</button>
           <button type="button" data-panel="sources">工具检测</button>
           <button type="button" data-panel="help">使用帮助</button>
         </div>
         <div id="settingsBody">
+          <section id="maintenance" hidden>
+            <div class="pref"><div><strong>本地数据备份</strong><small>保存登记目录、统计历史和界面设置。安装新版之前会自动备份索引。</small></div><button type="button" id="backupNow">立即备份</button></div>
+            <div class="pref"><div><strong>恢复备份</strong><small>恢复将在下次启动时生效，恢复前会另存当前索引。</small></div><button type="button" id="backupRefresh">刷新列表</button></div>
+            <div id="backupList"></div><p id="backupStatus" aria-live="polite"></p>
+            <div class="pref"><div><strong>检查更新</strong><small>点击后连接 GitHub，获取公开版本号和更新说明。</small></div><button type="button" id="checkUpdate">检查更新</button></div>
+            <p id="updateStatus" aria-live="polite"></p>
+            <pre id="updateNotes" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+            <button type="button" id="openRelease" hidden>打开下载页面</button>
+          </section>
           <section id="general">
             <div class="pref">
               <label for="language">Language / 中文</label>

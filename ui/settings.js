@@ -15,6 +15,7 @@ function showPanel(id) {
     $("#" + tab.dataset.panel).hidden = !on;
   }
   $("#settingsBody").scrollTop = 0;
+  if (id === "maintenance") loadBackups();
 }
 for (const tab of document.querySelectorAll("#settingsTabs button"))
   tab.onclick = () => showPanel(tab.dataset.panel);
@@ -109,6 +110,7 @@ settings.querySelector("form").onsubmit = async (event) => {
     settings.close();
     if ($("#language").value !== language) {
       localStorage.setItem("language", $("#language").value);
+      await persistUiState();
       location.reload();
       return;
     }
@@ -194,3 +196,68 @@ $("#clearCounts").onclick = () => {
   renderCounts();
 };
 $("#gitBtn").addEventListener("click", () => countFeature("git"));
+
+const backupKeys = /^(favorites|theme|language|previewOffered|feature\.[\w]+|(file|project)(NameWidth|ColumnWidth[1-4]))$/;
+function uiState() {
+  return Object.fromEntries(Object.keys(localStorage).filter(k => backupKeys.test(k)).map(k => [k, localStorage.getItem(k)]));
+}
+let savedUiState = "";
+let uiSaveQueue = Promise.resolve();
+function persistUiState() {
+  uiSaveQueue = uiSaveQueue.then(async () => {
+    const raw = JSON.stringify(uiState());
+    if (raw === savedUiState) return;
+    try { await api("saveUiState", "", raw); savedUiState = raw; } catch {}
+  });
+  return uiSaveQueue;
+}
+async function initializeUiState() {
+  try {
+    const restored = await api("restoredUiState");
+    if (restored && typeof restored === "object") {
+      for (const key of Object.keys(localStorage)) if (backupKeys.test(key)) localStorage.removeItem(key);
+      for (const [key, value] of Object.entries(restored)) if (backupKeys.test(key) && typeof value === "string") localStorage.setItem(key, value);
+      await api("ackRestoredUi");
+      location.reload();
+      return false;
+    }
+  } catch {}
+  await persistUiState();
+  return true;
+}
+setInterval(persistUiState, 2000);
+async function loadBackups() {
+  const out = $("#backupList");
+  try {
+    const rows = await api("backupList");
+    out.replaceChildren();
+    if (!rows.length) out.textContent = tr("暂无备份");
+    for (const row of rows) {
+      const line = document.createElement("div"); line.className = "pref";
+      const label = document.createElement("span"); label.textContent = date(row.time) + " · " + size(row.bytes) + " · " + row.name;
+      const restore = document.createElement("button"); restore.type = "button"; restore.textContent = tr("恢复");
+      restore.onclick = async () => {
+        if (!confirm(tr("恢复此备份并退出 AgentTree？请重新打开软件，当前索引会先备份。"))) return;
+        try { await persistUiState(); await api("backupRestore", "", row.name); await api("quit"); }
+        catch (e) { $("#backupStatus").textContent = String(e); }
+      };
+      line.append(label, restore); out.append(line);
+    }
+  } catch (e) { out.textContent = String(e); }
+}
+$("#backupRefresh").onclick = loadBackups;
+$("#backupNow").onclick = async () => {
+  const btn = $("#backupNow"), status = $("#backupStatus"); btn.disabled = true;
+  try { await api("backupCreate", "", JSON.stringify(uiState())); status.textContent = tr("备份完成"); await loadBackups(); }
+  catch (e) { status.textContent = String(e); } finally { btn.disabled = false; }
+};
+$("#checkUpdate").onclick = async () => {
+  const btn = $("#checkUpdate"), status = $("#updateStatus");
+  btn.disabled = true; status.textContent = tr("正在检查更新…"); $("#updateNotes").textContent = ""; $("#openRelease").hidden = true;
+  try {
+    const r = await api("checkUpdate");
+    status.textContent = tr(r.available ? "发现新版本" : "当前已是最新版本") + " · " + r.current + " / " + r.latest;
+    $("#updateNotes").textContent = r.notes; $("#openRelease").hidden = !r.available;
+  } catch (e) { status.textContent = tr("检查更新失败") + " · " + String(e); } finally { btn.disabled = false; }
+};
+$("#openRelease").onclick = () => api("openRelease");
