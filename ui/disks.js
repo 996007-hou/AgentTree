@@ -1,7 +1,105 @@
 let diskReport = null;
+let wholeDiskReport = null, wholeDiskLoaded = false, wholeDiskBusy = false, wholeDiskLoading = false;
+let wholeDiskProgress = "";
+
+function renderWholeDisk() {
+  const area = $("#analysis"), scroll = area.scrollTop;
+  $("#detail").textContent = tr("所有本地固定盘 · 文件逻辑大小");
+  $("#count").textContent = wholeDiskReport ? wholeDiskReport.drives.length + tr(" 个磁盘") : "";
+  area.innerHTML = tr('<div class="analysisTitle"><h2>全盘增长检测</h2><small>只读扫描 · 按文件大小比较</small></div>');
+  const controls = document.createElement("div");
+  controls.className = "wholeDiskControls";
+  const scan = button(controls, tr(wholeDiskReport ? "再次扫描" : "建立扫描起点"), scanWholeDisk, "primary");
+  scan.disabled = wholeDiskBusy || wholeDiskLoading;
+  if (wholeDiskBusy) button(controls, tr("取消扫描"), async () => {
+    await api("wholeDiskCancel");
+  });
+  const status = document.createElement("small");
+  status.id = "wholeDiskScanStatus";
+  status.setAttribute("aria-live", "polite");
+  status.textContent = wholeDiskProgress;
+  controls.append(status);
+  area.append(controls);
+  const note = document.createElement("p");
+  note.className = "driveNote";
+  note.textContent = tr("首次扫描建立本地记录，再次扫描显示增长排行。扫描所有可访问文件夹，显示最深四级目录。无法完整读取的目录不计算增长，跳过联接，硬链接可能重复计数。父子目录可能重叠，请勿相加。扫描可能需要数分钟。");
+  area.append(note);
+  if (!wholeDiskLoaded && !wholeDiskLoading) {
+    wholeDiskLoading = true;
+    scan.disabled = true;
+    api("wholeDiskLatest").then(report => { wholeDiskReport = report; wholeDiskLoaded = true; })
+      .catch(error => { wholeDiskLoaded = true; showReadError(error); })
+      .finally(() => { wholeDiskLoading = false; if (here().analysis === "wholeDisk") renderWholeDisk(); });
+  }
+  if (!wholeDiskReport) return;
+  if (wholeDiskReport.failed.length) area.append(tr("无法读取 ") + wholeDiskReport.failed.join("、"));
+  const query = search.value.trim().toLowerCase();
+  const drives = [...wholeDiskReport.drives].sort((a, b) =>
+    (b.rows[0]?.growth || 0) - (a.rows[0]?.growth || 0));
+  for (const drive of drives) {
+    const matches = drive.rows.filter(row => row.path.toLowerCase().includes(query));
+    if (query && !drive.letter.toLowerCase().includes(query) && !matches.length) continue;
+    const section = document.createElement("section");
+    section.className = "wholeDiskDrive";
+    const heading = document.createElement("h3");
+    heading.textContent = drive.letter + (drive.previousAt ? tr(" 盘 · 增长排行") : tr(" 盘 · 初始目录大小"));
+    const period = document.createElement("small");
+    period.textContent = (drive.previousAt ? date(drive.previousAt) + " → " : "") + date(drive.at) +
+      " · " + drive.unreadable.toLocaleString() + tr(" 项无法读取") + " · " + drive.links.toLocaleString() + tr(" 项联接已跳过");
+    section.append(heading, period);
+    if (!matches.length) section.append(document.createTextNode(" · " + tr("没有可比较的增长目录")));
+    for (const row of matches) {
+      const line = document.createElement("div");
+      line.className = "wholeDiskRow";
+      const path = document.createElement("span"), figures = document.createElement("div");
+      const amount = document.createElement("strong");
+      path.textContent = path.title = row.path;
+      amount.textContent = row.growth == null ? size(row.bytes) + (row.unreadable ? " *" : "") : "+" + size(row.growth);
+      amount.title = tr("当前大小 ") + size(row.bytes) + (row.unreadable ? " · " + tr("部分项目未计入") : "");
+      figures.append(amount);
+      if (row.growth != null) {
+        const current = document.createElement("small");
+        current.textContent = tr("当前大小 ") + size(row.bytes);
+        figures.append(current);
+      }
+      line.append(path, figures);
+      button(line, tr("复制路径"), () => copy(row.path));
+      section.append(line);
+    }
+    area.append(section);
+  }
+  area.scrollTop = scroll;
+}
+
+async function scanWholeDisk() {
+  if (wholeDiskBusy || wholeDiskLoading) return;
+  wholeDiskBusy = true;
+  wholeDiskProgress = tr("正在扫描全盘…");
+  renderWholeDisk();
+  const timer = setInterval(async () => {
+    try {
+      const p = await api("wholeDiskProgress");
+      if (!wholeDiskBusy) return;
+      wholeDiskProgress = tr("扫描中") + " · " + p.drive + " · " + p.files.toLocaleString() + tr(" 个文件");
+      const label = $("#wholeDiskScanStatus");
+      if (label && wholeDiskBusy) label.textContent = wholeDiskProgress;
+    } catch {} // Progress is advisory.
+  }, 750);
+  try {
+    wholeDiskReport = await api("wholeDiskScan");
+    wholeDiskLoaded = true;
+    wholeDiskProgress = tr("扫描完成");
+  } catch (error) {
+    wholeDiskProgress = String(error);
+  } finally {
+    clearInterval(timer);
+    wholeDiskBusy = false;
+    if (here().analysis === "wholeDisk") renderWholeDisk();
+  }
+}
 function diskCurve(row, at) {
   const points = [...row.history, { ms: at, free: row.free }];
-  if (points.length < 2) return "<small>等待下一次采样</small>";
+  if (points.length < 2) return tr("<small>等待下一次采样</small>");
   const start = points[0].ms;
   const low = Math.min(...points.map((p) => p.free)),
     high = Math.max(...points.map((p) => p.free));
@@ -14,7 +112,7 @@ function diskCurve(row, at) {
     )
     .join(" ");
   return (
-    '<svg viewBox="0 0 160 40" role="img" aria-label="可用空间变化"><polyline fill="none" stroke="currentColor" stroke-width="2" points="' +
+    tr('<svg viewBox="0 0 160 40" role="img" aria-label="可用空间变化"><polyline fill="none" stroke="currentColor" stroke-width="2" points="') +
     xy +
     '"/></svg>'
   );
@@ -22,21 +120,21 @@ function diskCurve(row, at) {
 function renderDisks() {
   const area = $("#analysis"),
     scroll = area.scrollTop;
-  $("#detail").textContent = "Windows 本地固定盘 · 可用空间按当前用户计算";
+  $("#detail").textContent = tr("Windows 本地固定盘 · 可用空间按当前用户计算");
   $("#count").textContent = diskReport
-    ? diskReport.rows.length + " 个磁盘"
+    ? diskReport.rows.length + tr(" 个磁盘")
     : "";
   if (!diskReport) {
-    area.textContent = refreshing ? "正在读取磁盘容量…" : "按 F5 读取磁盘容量";
+    area.textContent = refreshing ? tr("正在读取磁盘容量…") : tr("按 F5 读取磁盘容量");
     return;
   }
   const { at, rows, failed, pending } = diskReport;
   const q = search.value.trim().toUpperCase();
   area.innerHTML =
-    '<div class="analysisTitle"><h2>磁盘总览</h2><small>按剩余比例从低到高 · ' +
+    tr('<div class="analysisTitle"><h2>磁盘总览</h2><small>按剩余比例从低到高 · ') +
     stamp(at) +
-    " 更新</small></div>" +
-    '<div class="driveKey"><span>已登记目录</span><span>其他占用</span><span>可用空间</span></div><div id="driveList"></div>';
+    tr(" 更新</small></div>") +
+    tr('<div class="driveKey"><span>已登记目录</span><span>其他占用</span><span>可用空间</span></div><div id="driveList"></div>');
   const list = $("#driveList");
   for (const row of [...rows].sort(
     (a, b) => a.free / a.total - b.free / b.total,
@@ -51,19 +149,19 @@ function renderDisks() {
       history,
       change,
     } = row;
-    if (!(letter + " 盘").includes(q)) continue;
+    if (!(letter + tr(" 盘")).includes(q)) continue;
     const used = total - free,
       part = Math.min(workspace ?? 0, used);
     const pct = (n) => ((100 * n) / total).toFixed(1) + "%";
     const first = history[0],
       delta = first ? free - first.free : null;
-    const note = first ? "自 " + stamp(first.ms) + " 起" : "暂无历史";
+    const note = first ? tr("自 ") + stamp(first.ms) + tr(" 起") : tr("暂无历史");
     const warning = pending
-      ? "正在统计工作目录…"
+      ? tr("正在统计工作目录…")
       : incomplete
-        ? "部分项目未计入"
+        ? tr("部分项目未计入")
         : workspace > used
-          ? "文件统计与系统占用不一致"
+          ? tr("文件统计与系统占用不一致")
           : "";
     const el = document.createElement("section");
     el.className = "driveRow" + (free / total < 0.1 ? " low" : "");
@@ -71,15 +169,15 @@ function renderDisks() {
       '<div class="driveData"><h3>' +
       glyph("EDA2") +
       esc(letter) +
-      " 盘 <small>" +
+      tr(" 盘 <small>") +
       size(free) +
-      " 可用，共 " +
+      tr(" 可用，共 ") +
       size(total) +
-      "</small><strong>剩余 " +
+      tr("</small><strong>剩余 ") +
       pct(free) +
       "</strong></h3>" +
-      '<div class="capacityBar" role="img" aria-label="已登记目录占总容量 ' +
-      (pending ? "待统计" : pct(workspace)) +
+      tr('<div class="capacityBar" role="img" aria-label="已登记目录占总容量 ') +
+      (pending ? tr("待统计") : pct(workspace)) +
       '"><span style="width:' +
       (100 * part) / total +
       '%"></span><span style="width:' +
@@ -87,21 +185,21 @@ function renderDisks() {
       '%"></span></div>' +
       '<div class="driveFoot"><span>' +
       (pending
-        ? "正在统计工作目录…"
-        : "已登记 " + size(workspace) + " · " + pct(workspace)) +
-      "</span><span>已用 " +
+        ? tr("正在统计工作目录…")
+        : tr("已登记 ") + size(workspace) + " · " + pct(workspace)) +
+      tr("</span><span>已用 ") +
       size(used) +
       "</span></div>" +
       '<div class="driveActions"><small>' +
       warning +
       "</small></div></div>" +
-      '<div class="driveTrend"><div>可用空间 <strong class="' +
+      tr('<div class="driveTrend"><div>可用空间 <strong class="') +
       (delta < 0 ? "increase" : "decrease") +
       '">' +
       (delta === null ? "—" : deltaText(delta)) +
       "</strong></div>" +
       diskCurve(row, at) +
-      "<div>目录占用 " +
+      tr("<div>目录占用 ") +
       (change === null ? "—" : deltaText(change)) +
       "</div><small>" +
       note +
@@ -109,16 +207,16 @@ function renderDisks() {
     if (count)
       button(
         el.querySelector(".driveActions"),
-        "查看 " + count + " 个工作目录 " + glyph("E76C"),
+        tr("查看 ") + count + tr(" 个工作目录 ") + glyph("E76C"),
         () => go({ ...home, drive: letter }),
       );
     else
       el.querySelector(".driveActions").textContent = pending
         ? ""
-        : "此盘暂无已登记目录";
+        : tr("此盘暂无已登记目录");
     button(
       el.querySelector(".driveActions"),
-      "占用排查",
+      tr("占用排查"),
       () => openPressure(letter),
       "inspectDrive",
     );
@@ -126,12 +224,12 @@ function renderDisks() {
     list.append(el);
   }
   if (!list.children.length)
-    list.textContent = q ? "没有匹配的盘符" : "暂未读取到本地固定盘。";
+    list.textContent = q ? tr("没有匹配的盘符") : tr("暂未读取到本地固定盘。");
   const note = document.createElement("p");
   note.className = "driveNote";
   note.textContent =
-    (failed.length ? "无法读取 " + failed.join("、") + "。 " : "") +
-    "折线显示近 24 小时内已记录的可用空间。减少可能来自任何应用。目录范围改变或记录不足时，变化显示为「—」。";
+    (failed.length ? tr("无法读取 ") + failed.join("、") + "。 " : "") +
+    tr("折线显示近 24 小时内已记录的可用空间。减少可能来自任何应用。目录范围改变或记录不足时，变化显示为「—」。");
   area.append(note);
   area.scrollTop = scroll;
 }
@@ -160,24 +258,24 @@ function driveChanges(el, row, at) {
   box.className = "driveChanges";
   if (worst) {
     const { start, end, drop, net } = worst;
-    box.textContent = "最大单次下降 " + size(drop) + " · " + stamp(start) + " 至 " + stamp(end) +
-      (net == null ? " · 目录范围或数据不可比，无法拆分" :
-        " · 已登记目录净变化 " + deltaText(net) + " · 未解释差额 " + deltaText(drop - net));
+    box.textContent = tr("最大单次下降 ") + size(drop) + " · " + stamp(start) + tr(" 至 ") + stamp(end) +
+      (net == null ? tr(" · 目录范围或数据不可比，无法拆分") :
+        tr(" · 已登记目录净变化 ") + deltaText(net) + tr(" · 未解释差额 ") + deltaText(drop - net));
   }
   if (files.length) {
     const details = document.createElement("details");
     details.open = !!worst;
     const summary = document.createElement("summary");
-    summary.textContent = "本盘增长文件 · 自 " + date(growth.at) + " 起（独立比较时段）";
+    summary.textContent = tr("本盘增长文件 · 自 ") + date(growth.at) + tr(" 起（独立比较时段）");
     details.append(summary);
     for (const file of files) {
       const row = button(details, "<em>" + esc(file.path) + "</em><strong>+" + size(file.bytes) +
         "</strong>" + glyph("E8DA"), () => api("locate", "", file.path));
-      row.title = "定位 " + file.path;
+      row.title = tr("定位 ") + file.path;
     }
     box.append(details);
   } else if (worst) {
-    box.append(" · 暂无可对比的增长文件");
+    box.append(tr(" · 暂无可对比的增长文件"));
   }
   el.append(box);
 }

@@ -8,27 +8,27 @@
     data,
     seq = 0;
   const labels = {
-    M: "修改",
-    A: "新增",
-    D: "删除",
-    R: "重命名",
-    C: "复制",
-    T: "类型改变",
+    M: tr("修改"),
+    A: tr("新增"),
+    D: tr("删除"),
+    R: tr("重命名"),
+    C: tr("复制"),
+    T: tr("类型改变"),
   };
   async function preview(btn, request) {
     const id = ++seq;
     for (const el of list.children) el.setAttribute("aria-pressed", el === btn);
     patch.scrollTop = patch.scrollLeft = 0;
     if (!request) {
-      patch.textContent = "尚未纳入版本记录，没有可比较的版本。";
+      patch.textContent = tr("尚未纳入版本记录，没有可比较的版本。");
       return;
     }
-    patch.textContent = "正在读取差异…";
+    patch.textContent = tr("正在读取差异…");
     try {
       const { patch: text, clipped } = await api("git", request, root);
       if (id !== seq) return;
       if (!text) {
-        patch.textContent = "没有可显示的文本差异。";
+        patch.textContent = tr("没有可显示的文本差异。");
         return;
       }
       const lines = text.split("\n");
@@ -49,7 +49,7 @@
             return '<span class="' + cls + '">' + esc(line) + "</span>";
           })
           .join("\n") +
-        (clipped || lines.length > 3000 ? "\n… 仅显示部分内容" : "");
+        (clipped || lines.length > 3000 ? tr("\n… 仅显示部分内容") : "");
     } catch (err) {
       if (id === seq) patch.textContent = String(err);
     }
@@ -70,7 +70,7 @@
     if (log) {
       for (const c of data.history)
         add(
-          c.title || "无标题",
+          c.title || tr("无标题"),
           c.id.slice(0, 7) +
             " · " +
             c.author +
@@ -81,18 +81,18 @@
     } else {
       for (const { path, code, from } of data.files) {
         const title = from ? from + " → " + path : path;
-        if (code === "??") add(title, "新文件或目录 · 未跟踪");
+        if (code === "??") add(title, tr("新文件或目录 · 未跟踪"));
         else if (["DD", "AU", "UD", "UA", "DU", "AA", "UU"].includes(code))
-          add(title, "存在冲突", "work:" + path);
+          add(title, tr("存在冲突"), "work:" + path);
         else {
           if (code[0] !== " ")
             add(
               title,
-              (labels[code[0]] || code) + " · 已暂存",
+              (labels[code[0]] || code) + tr(" · 已暂存"),
               "index:" + path,
             );
           if (code[1] !== " ")
-            add(title, (labels[code[1]] || code) + " · 未暂存", "work:" + path);
+            add(title, (labels[code[1]] || code) + tr(" · 未暂存"), "work:" + path);
         }
       }
     }
@@ -100,27 +100,27 @@
     if (list.firstChild) list.firstChild.click();
     else
       patch.textContent = log
-        ? "此分支还没有提交。"
-        : "工作区干净，没有待提交的改动。";
+        ? tr("此分支还没有提交。")
+        : tr("工作区干净，没有待提交的改动。");
   }
   async function refresh() {
     const id = ++seq;
     list.replaceChildren();
     patch.textContent = "";
     changes.disabled = history.disabled = true;
-    $("#gitSummary").textContent = "正在读取本地版本记录…";
+    $("#gitSummary").textContent = tr("正在读取本地版本记录…");
     try {
       const result = await api("git", "", root);
       if (id !== seq) return;
       data = result;
       $("#gitSummary").textContent =
-        "分支 " +
-        (data.branch.startsWith("HEAD (") ? "未附着" : data.branch) +
+        tr("分支 ") +
+        (data.branch.startsWith("HEAD (") ? tr("未附着") : data.branch) +
         "　·　" +
         data.files.length +
-        " 项改动　·　最近 " +
+        tr(" 项改动　·　最近 ") +
         data.history.length +
-        " 次提交　·　只读";
+        tr(" 次提交　·　只读");
       changes.disabled = history.disabled = false;
       tab(false);
     } catch (err) {

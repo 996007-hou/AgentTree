@@ -1,0 +1,21 @@
+name: Tool support / 工具适配
+description: Request or report a local workspace adapter / 申请或反馈本地工作目录适配
+body:
+  - type: markdown
+    attributes:
+      value: "Use synthetic examples only. Never attach databases, real chats, tokens, account names or private paths. 只提供虚构样例，请勿上传原库、真实对话、密钥、账号或私人路径。"
+  - type: input
+    id: tool
+    attributes:
+      label: Tool and version / 工具和版本
+    validations:
+      required: true
+  - type: textarea
+    id: layout
+    attributes:
+      label: Data layout and sample fields / 脱敏目录结构及字段样例
+      description: "Use placeholders such as %USERPROFILE% and Demo. For SQLite provide only relevant CREATE TABLE statements."
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected folder and observed result / 期望目录和实际表现

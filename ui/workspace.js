@@ -48,7 +48,7 @@ function scanProgress() {
   const box = $("#progress"), bar = box.querySelector("progress"), label = box.querySelector("span");
   box.hidden = false;
   bar.removeAttribute("value");
-  label.textContent = "正在统计工作目录…";
+  label.textContent = tr("正在统计工作目录…");
   label.title = "";
   let finished = false, busy = false;
   const timer = setInterval(async () => {
@@ -60,9 +60,9 @@ function scanProgress() {
       bar.max = total;
       bar.value = done;
       label.title = paths.join("\n");
-      label.textContent = (done === total ? "正在汇总" : "扫描中") +
-        " · " + done + "/" + total + " 个目录 · 已处理约 " +
-        files.toLocaleString() + " 个文件  " + paths.map(displayName).join("、");
+      label.textContent = (done === total ? tr("正在汇总") : tr("扫描中")) +
+        " · " + done + "/" + total + tr(" 个目录 · 已处理约 ") +
+        files.toLocaleString() + tr(" 个文件  ") + paths.map(displayName).join("、");
     } catch {
       // A missed progress tick should never interrupt the scan.
     } finally {
@@ -97,20 +97,20 @@ function renderRecent() {
     }
     for (const [day, time] of latest) days.get(day).push({ ...entry, time });
   }
-  area.innerHTML = '<div class="analysisTitle"><h2>最近工作</h2><small>近 7 天 · 按工具和目录显示每天最后一次会话更新或登记</small></div>';
+  area.innerHTML = tr('<div class="analysisTitle"><h2>最近工作</h2><small>近 7 天 · 按工具和目录显示每天最后一次会话更新或登记</small></div>');
   let count = 0, index = 0;
   for (const [day, entries] of days) {
-    const label = ["今天", "昨天"][index++] || day.slice(5);
+    const label = [tr("今天"), tr("昨天")][index++] || day.slice(5);
     if (!entries.length) continue;
     count += entries.length;
     const section = document.createElement("section");
     section.className = "timeline";
-    section.innerHTML = "<h3>" + label + "<small>" + entries.length + " 条</small></h3>";
+    section.innerHTML = "<h3>" + label + "<small>" + entries.length + tr(" 条</small></h3>");
     for (const e of entries.sort((a, b) => b.time - a.time)) {
       const row = button(section, "<time>" + date(e.time).slice(-5) + "</time><em>" +
         esc(e.name || name(e.path)) + "</em><small>" + esc(e.tool) +
-        (e.temporary ? " · 临时工作" : "") + "</small><small>" +
-        (e.available ? size(measurement(e)?.size.disk) : "目录不可用") + "</small>",
+        (e.temporary ? tr(" · 临时工作") : "") + "</small><small>" +
+        (e.available ? size(measurement(e)?.size.disk) : tr("目录不可用")) + "</small>",
         () => {
           go({ ...home, tool: e.tool, temporary: e.temporary });
           focusItem(e);
@@ -119,7 +119,64 @@ function renderRecent() {
     }
     area.append(section);
   }
-  if (!count) area.append(q ? "没有匹配的记录" : "近七天暂无带时间的工作记录");
-  $("#count").textContent = count + " 条记录";
-  $("#detail").textContent = "点击记录定位工作目录";
+  if (!count) area.append(q ? tr("没有匹配的记录") : tr("近七天暂无带时间的工作记录"));
+  $("#count").textContent = count + tr(" 条记录");
+  $("#detail").textContent = tr("点击记录定位工作目录");
 }
+
+function attachColumnResize(cols, inside) {
+  const prefix = inside ? "file" : "project";
+  const style = cols.parentElement.style;
+  const headers = [...cols.querySelectorAll("button")];
+  const rows = $("#rows");
+  for (let i = 0; i < 5; i++) {
+    const property = `--column-${i}`;
+    const key = i === 0 ? prefix + "NameWidth" : prefix + "ColumnWidth" + i;
+    const apply = (width) => {
+      if (width > 0) style.setProperty(property, width + "px");
+      else style.removeProperty(property);
+    };
+    apply(i < headers.length ? Number(localStorage.getItem(key)) : 0);
+    if (i >= headers.length) continue;
+    const header = headers[i];
+    header.style.gridColumn = String(i + 1);
+    const grip = document.createElement("span");
+    grip.className = "columnGrip";
+    grip.style.gridColumn = String(i + 1);
+    grip.tabIndex = 0;
+    grip.title = tr("拖动调整列宽，双击恢复默认");
+    grip.setAttribute("role", "separator");
+    grip.setAttribute("aria-label", tr("调整列宽") + " · " + header.textContent.trim());
+    grip.setAttribute("aria-orientation", "vertical");
+    cols.append(grip);
+    const width = () => header.getBoundingClientRect().width;
+    const resize = (px, save) => {
+      const value = Math.max(72, Math.min(2400, Math.round(px)));
+      apply(value);
+      if (save) localStorage.setItem(key, String(value));
+    };
+    const reset = () => { localStorage.removeItem(key); apply(0); };
+    grip.ondblclick = reset;
+    grip.onkeydown = (e) => {
+      if (e.key === "Enter") reset();
+      if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
+        e.preventDefault();
+        resize(width() + (e.key === "ArrowLeft" ? -12 : 12), true);
+      }
+    };
+    grip.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      const start = e.clientX, initial = width();
+      grip.setPointerCapture(e.pointerId);
+      grip.onpointermove = (move) => resize(initial + move.clientX - start, false);
+      grip.onlostpointercapture = () => {
+        grip.onpointermove = null;
+        resize(width(), true);
+      };
+    };
+  }
+  rows.addEventListener("scroll", syncColumnScroll);
+  cols.scrollLeft = rows.scrollLeft;
+}
+
+function syncColumnScroll() { $("#columns").scrollLeft = $("#rows").scrollLeft; }

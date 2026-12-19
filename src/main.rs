@@ -16,16 +16,24 @@ const HELP: &str = "AgentTree 0.1.1 · AI 工作目录
   register <工具>           登记当前目录，尊重已移除的引用
   add <工具> <绝对路径>     添加或恢复引用
   remove <工具> <绝对路径>  隐藏引用，保留原文件
-工具：Codex / Antigravity / WorkBuddy";
+工具：Codex / Antigravity / WorkBuddy / Claude Code / Cursor / VS Code";
 
-fn discover() -> Result<Vec<(&'static str, PathBuf)>> {
+fn discover(watch: bool) -> Result<Vec<(&'static str, PathBuf)>> {
     let home = env::var_os("USERPROFILE")
         .or_else(|| env::var_os("HOME"))
         .ok_or("找不到用户目录")?;
     let custom = env::var_os("CODEX_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    Ok(sources(Path::new(&home), custom))
+    Ok(if watch {
+        sources(Path::new(&home), custom)
+    } else {
+        preview_sources(
+            Path::new(&home),
+            custom,
+            env::var_os("APPDATA").as_deref().map(Path::new),
+        )
+    })
 }
 
 fn display(entries: &[Entry]) {
@@ -94,8 +102,18 @@ fn run() -> Result<()> {
     let mut empty = false;
     let mut previous = None;
     loop {
-        let files = discover()?;
-        if !empty && files.is_empty() {
+        let files = discover(cmd == "watch")?;
+        if cmd != "watch" {
+            for (tool, path) in &files {
+                match read(tool, path) {
+                    Ok(entries) => import(&mut c, &entries)?,
+                    Err(e) => eprintln!("{tool} 导入失败：{e}"),
+                }
+            }
+            display(&list(&c)?);
+            break;
+        }
+        if !empty && files.is_empty() && list(&c)?.is_empty() {
             eprintln!("未找到支持的本地数据库。")
         }
         empty = files.is_empty();
@@ -106,15 +124,10 @@ fn run() -> Result<()> {
         if report.changed {
             let entries = list(&c)?;
             if previous.as_ref() != Some(&entries) {
-                if cmd == "watch" {
-                    println!("检测时间 {}", Local::now().format("%H:%M:%S"))
-                }
+                println!("检测时间 {}", Local::now().format("%H:%M:%S"));
                 display(&entries);
                 previous = Some(entries);
             }
-        }
-        if cmd != "watch" {
-            break;
         }
         std::thread::sleep(Duration::from_secs(5));
     }

@@ -8,12 +8,55 @@ const DAY: i64 = 86_400_000;
 const BUCKET: i64 = 15 * 60_000;
 
 pub fn capture(db: &mut Connection, report: &Value, now: i64) -> Result<Value> {
+    // Only compare complete roots. A shared file still belongs to the scope
+    // if at least one of its owners was scanned successfully.
     let mut roots = BTreeMap::new();
+    let mut excluded = vec![];
+    let mut total = report["total"].clone();
+    let partial = report["incomplete"] == true;
+    let mut bytes = [0u64; 2];
+    let mut add = |size: &Value| -> Result<()> {
+        for (i, unit) in ["disk", "logical"].iter().enumerate() {
+            bytes[i] += size[*unit].as_u64().ok_or("缺少去重容量")?;
+        }
+        Ok(())
+    };
     for row in report["items"].as_array().ok_or("缺少目录统计")? {
+        if partial {
+            let missing = row["skipped"]
+                .as_u64()
+                .unwrap_or_default()
+                .saturating_sub(row["links"].as_u64().unwrap_or_default());
+            if missing > 0 {
+                excluded.push(json!({"path":row["path"],"missing":missing}));
+                continue;
+            }
+        }
         roots.insert(
             key(row["path"].as_str().ok_or("缺少路径")?),
             row["size"].clone(),
         );
+    }
+    let comparable =
+        !partial || (!excluded.is_empty() && !roots.is_empty() && report["overlaps"].is_array());
+    if partial && comparable {
+        for row in report["items"].as_array().unwrap() {
+            if roots.contains_key(&key(row["path"].as_str().ok_or("缺少路径")?)) {
+                add(&row["exclusive"])?;
+            }
+        }
+        for group in report["overlaps"].as_array().unwrap() {
+            if group["paths"]
+                .as_array()
+                .ok_or("缺少共享目录")?
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|p| roots.contains_key(&key(p)))
+            {
+                add(&group["size"])?;
+            }
+        }
+        total = json!({"disk":bytes[0],"logical":bytes[1]});
     }
     let tx = db.transaction()?;
     tx.execute_batch(
@@ -32,12 +75,12 @@ pub fn capture(db: &mut Connection, report: &Value, now: i64) -> Result<Value> {
             now - 60_000,
             now,
             serialized,
-            report["total"]["disk"].as_i64(),
-            report["total"]["logical"].as_i64()
+            total["disk"].as_i64(),
+            total["logical"].as_i64()
         ],
         |row| row.get(0),
     )?;
-    if report["incomplete"] != true && !duplicate {
+    if comparable && !duplicate {
         // Preserve the first reading after any scope change, even in a busy bucket.
         let start = now.div_euclid(BUCKET) * BUCKET;
         tx.execute(
@@ -51,8 +94,8 @@ pub fn capture(db: &mut Connection, report: &Value, now: i64) -> Result<Value> {
             "INSERT OR REPLACE INTO capacity VALUES (?,?,?,?,?)",
             params![
                 now,
-                report["total"]["disk"].as_i64(),
-                report["total"]["logical"].as_i64(),
+                total["disk"].as_i64(),
+                total["logical"].as_i64(),
                 serialized,
                 scope
             ],
@@ -123,5 +166,7 @@ pub fn capture(db: &mut Connection, report: &Value, now: i64) -> Result<Value> {
         .enumerate()
         .map(|(i, (start, sizes))| json!({"start":start,"at":first[i],"sizes":sizes}))
         .collect::<Vec<_>>();
-    Ok(json!({"points":timeline,"periods":periods,"reset":reset,"now":last_time}))
+    Ok(
+        json!({"comparable":comparable,"excluded":excluded,"points":timeline,"periods":periods,"reset":reset,"now":last_time}),
+    )
 }

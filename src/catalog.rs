@@ -1,7 +1,6 @@
-use super::{Entry, key, local_path, open_source, sources, uri_path};
-use serde_json::Value;
+use super::{Entry, key, open_source, sources};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -15,12 +14,12 @@ pub struct Details {
 
 #[derive(Default)]
 pub struct Catalog {
-    projects: HashMap<(String, String), Option<String>>,
+    pub(crate) projects: HashMap<(String, String), Option<String>>,
     sessions: HashMap<(String, String), (i64, Details)>,
-    outputs: HashMap<String, Entry>,
+    pub(crate) outputs: HashMap<String, Entry>,
 }
 
-fn title(value: String) -> Option<String> {
+pub(crate) fn title(value: String) -> Option<String> {
     let title = value.trim();
     if title.is_empty() {
         None
@@ -35,152 +34,19 @@ impl Catalog {
         let generated = home.join("Documents").join("Codex");
         for (tool, path) in sources(home, custom) {
             let Ok(db) = open_source(&path) else { continue };
-            match tool {
-                "Codex" => {
-                    let mut outputs = HashMap::new();
-                    let mut projectless = HashSet::new();
-                    if let Some(root) = path.parent()
-                        && let Ok(content) = fs::read(root.join(".codex-global-state.json"))
-                        && let Ok(Value::Object(data)) = serde_json::from_slice::<Value>(&content)
-                    {
-                        for (field, val) in data {
-                            if field == "projectless-thread-ids" {
-                                projectless.extend(
-                                    val.as_array()
-                                        .into_iter()
-                                        .flatten()
-                                        .filter_map(|v| v.as_str().map(str::to_owned)),
-                                );
-                            }
-                            if field.ends_with("thread-projectless-output-directories")
-                                || field.starts_with(
-                                    "electron-owner-value:thread-projectless-output-directories:",
-                                )
-                            {
-                                for (id, output) in val.as_object().into_iter().flatten() {
-                                    if let Some(path) = output.as_str().and_then(local_path) {
-                                        outputs.insert(id.clone(), path);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if let Ok(mut q) = db.prepare("SELECT r.path,p.name FROM project_roots r JOIN projects p ON p.id=r.project_id ORDER BY p.position") {
-                        let rows = q.query_map([], |r| Ok((r.get::<_,String>(0)?, r.get::<_,String>(1)?)));
-                        if let Ok(rows) = rows {
-                            for (path,name) in rows.flatten() {
-                                if let Some(path) = local_path(&path) {
-                                    catalog.projects.entry(("Codex".into(),key(&path))).or_insert_with(||title(name));
-                                }
-                            }
-                        }
-                    }
-                    let sql = "SELECT id, cwd, title, updated_at FROM threads";
-                    if let Ok(mut q) = db.prepare(sql)
-                        && let Ok(rows) = q.query_map([], |r| {
-                            Ok((
-                                r.get::<_, String>(0)?,
-                                r.get::<_, Option<String>>(1)?,
-                                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                                r.get::<_, i64>(3)?,
-                            ))
-                        })
-                    {
-                        for (id, cwd, label, time) in rows.flatten() {
-                            let cwd = cwd.as_deref().and_then(local_path);
-                            if let Some(ref path) = cwd {
-                                let date_folder =
-                                    Path::new(path).strip_prefix(&generated).is_ok_and(|p| {
-                                        let mut parts = p.components();
-                                        let first =
-                                            parts.next().map(|v| v.as_os_str().to_string_lossy());
-                                        first.is_some_and(|q| {
-                                            q.len() == 10
-                                                && chrono::NaiveDate::parse_from_str(&q, "%Y-%m-%d")
-                                                    .is_ok()
-                                        }) && parts.next().is_some()
-                                    });
-                                let temporary = date_folder
-                                    || outputs
-                                        .get(&id)
-                                        .is_some_and(|output| key(output) == key(path))
-                                    || (projectless.contains(&id)
-                                        && Path::new(path).starts_with(&generated));
-                                catalog.add(tool, path, label.clone(), time, temporary);
-                            }
-                            if let Some(output) = outputs.get(&id) {
-                                catalog.add(tool, output, label, time, true);
-                                if Path::new(output).is_dir() {
-                                    let candidate = catalog
-                                        .outputs
-                                        .entry(key(output))
-                                        .or_insert_with(|| Entry {
-                                            tool: "Codex".into(),
-                                            path: output.clone(),
-                                            time: None,
-                                            playground: true,
-                                        });
-                                    candidate.time = candidate.time.max(time.checked_mul(1000));
-                                }
-                            }
-                        }
-                    }
-                }
-                "WorkBuddy" => {
-                    let sql = "SELECT cwd, coalesce(nullif(trim(custom_title),''),title,''), updated_at, is_playground FROM sessions WHERE deleted_at IS NULL AND cwd IS NOT NULL";
-                    if let Ok(mut q) = db.prepare(sql)
-                        && let Ok(rows) = q.query_map([], |r| {
-                            Ok((
-                                r.get::<_, String>(0)?,
-                                r.get::<_, String>(1)?,
-                                r.get::<_, i64>(2)?,
-                                r.get::<_, bool>(3).unwrap_or(false),
-                            ))
-                        })
-                    {
-                        for (path, label, time, temp) in rows.flatten() {
-                            if let Some(path) = local_path(&path) {
-                                catalog.add(tool, &path, label, time, temp);
-                            }
-                        }
-                    }
-                }
-                "Antigravity" => {
-                    let sql = "SELECT workspace_uris, coalesce(title,''), last_modified_time, coalesce(project_id,'') FROM conversation_summaries WHERE workspace_uris IS NOT NULL";
-                    if let Ok(mut q) = db.prepare(sql)
-                        && let Ok(rows) = q.query_map([], |r| {
-                            Ok((
-                                r.get::<_, String>(0)?,
-                                r.get::<_, String>(1)?,
-                                r.get::<_, String>(2)?,
-                                r.get::<_, String>(3)?,
-                            ))
-                        })
-                    {
-                        for (uris, label, time, project) in rows.flatten() {
-                            let time = chrono::DateTime::parse_from_rfc3339(&time)
-                                .map_or(0, |v| v.timestamp_millis());
-                            if let Ok(uris) = serde_json::from_str::<Vec<String>>(&uris) {
-                                for path in uris.iter().filter_map(|u| uri_path(u)) {
-                                    catalog.add(
-                                        tool,
-                                        &path,
-                                        label.clone(),
-                                        time,
-                                        project.is_empty(),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                _ => (),
-            }
+            crate::adapters::enrich(tool, &mut catalog, &db, &path, &generated);
         }
         catalog
     }
 
-    fn add(&mut self, tool: &str, path: &str, label: String, time: i64, temporary: bool) {
+    pub(crate) fn add(
+        &mut self,
+        tool: &str,
+        path: &str,
+        label: String,
+        time: i64,
+        temporary: bool,
+    ) {
         let index = (tool.into(), key(path));
         let name = title(label);
         let entry = self.sessions.entry(index).or_insert((

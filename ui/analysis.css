@@ -222,3 +222,7 @@
     gap: 5px;
   }
 }
+
+.context details { margin-top: 6px; overflow-wrap: anywhere; user-select: text; }
+.context summary { cursor: pointer; color: var(--accent); }
+#trend strong { color: var(--ink); font-size: 16px; }

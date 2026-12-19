@@ -1,4 +1,6 @@
-use chrono::DateTime;
+mod adapters;
+pub use adapters::codex_projects;
+use adapters::query;
 use rusqlite::{Connection, OpenFlags, params};
 use std::{
     collections::BTreeSet,
@@ -16,9 +18,18 @@ pub mod preferences;
 pub mod pressure;
 #[cfg(windows)]
 pub mod usage;
+#[cfg(windows)]
+pub mod whole_disk;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub const TOOLS: [&str; 3] = ["Codex", "Antigravity", "WorkBuddy"];
+pub const TOOLS: [&str; 6] = [
+    "Codex",
+    "Antigravity",
+    "WorkBuddy",
+    "Claude Code",
+    "Cursor",
+    "VS Code",
+];
 
 pub fn index() -> Result<Connection> {
     use std::env;
@@ -151,11 +162,18 @@ pub fn diagnose(files: &[(&str, PathBuf)]) -> serde_json::Value {
         let mut timed = BTreeSet::new();
         let mut sources = 0;
         let mut failed = 0;
+        let mut unsupported = 0;
         for (_, file) in files.iter().filter(|(t, _)| *t == tool) {
             sources += 1;
-            let Ok(entries) = read(tool, file) else {
-                failed += 1;
-                continue;
+            let entries = match read(tool, file) {
+                Ok(entries) => entries,
+                Err(err) => {
+                    failed += 1;
+                    if adapters::unsupported(&*err) {
+                        unsupported += 1
+                    };
+                    continue;
+                }
             };
             for e in entries {
                 let path = key(&e.path);
@@ -165,108 +183,21 @@ pub fn diagnose(files: &[(&str, PathBuf)]) -> serde_json::Value {
                 dirs.insert(path);
             }
         }
-        results.push(serde_json::json!({"tool":tool,"sources":sources,"failed":failed,"dirs":dirs.len(),"timed":timed.len()}));
+        results.push(serde_json::json!({"tool":tool,"sources":sources,"failed":failed,"unsupported":unsupported,"dirs":dirs.len(),"timed":timed.len()}));
     }
     results.into()
 }
 
-pub fn read(tool: &str, path: &Path) -> Result<Vec<Entry>> {
-    query(tool, &open_source(path)?)
-}
+pub use adapters::{preview_sources, unsupported};
 
-/// Sidebar membership is independent of thread history. Keep missing paths
-/// visible so a temporarily unavailable project can come back online.
-pub fn codex_projects(home: &Path, custom: Option<PathBuf>) -> Result<Vec<Entry>> {
-    let root = custom.unwrap_or_else(|| home.join(".codex"));
-    let file = sources(home, Some(root.clone()))
-        .into_iter()
-        .filter(|(t, p)| *t == "Codex" && p.parent() == Some(root.as_path()))
-        .max_by_key(|(_, p)| {
-            p.file_stem()
-                .and_then(|s| s.to_str())
-                .and_then(|s| s.strip_prefix("state_"))
-                .and_then(|s| s.parse::<u32>().ok())
-        })
-        .ok_or("未找到 Codex 项目库")?
-        .1;
-    let c = open_source(&file)?;
-    let mut times = std::collections::HashMap::new();
-    for entry in query("Codex", &c)? {
-        if let Some(t) = entry.time {
-            let latest = times.entry(key(&entry.path)).or_insert(t);
-            *latest = (*latest).max(t);
-        }
-    }
-    let mut stmt=c.prepare("SELECT r.path FROM projects p JOIN project_roots r ON p.id=r.project_id ORDER BY p.position,r.position")?;
-    let mut seen = BTreeSet::new();
-    let mut entries = vec![];
-    for raw in stmt.query_map([], |row| row.get::<_, String>(0))? {
-        if let Some(path) = local_path(&raw?)
-            && seen.insert(key(&path))
-        {
-            entries.push(Entry {
-                tool: "Codex".into(),
-                time: times.get(&key(&path)).copied(),
-                path,
-                playground: false,
-            });
-        }
-    }
-    Ok(entries)
+pub fn read(tool: &str, path: &Path) -> Result<Vec<Entry>> {
+    adapters::read(tool, path)
 }
 
 fn open_source(path: &Path) -> Result<Connection> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     c.busy_timeout(Duration::from_millis(600))?;
     Ok(c)
-}
-
-fn query(tool: &str, c: &Connection) -> Result<Vec<Entry>> {
-    let sql = match tool {
-        "Codex" => "SELECT cwd, updated_at, 0 FROM threads WHERE cwd IS NOT NULL",
-        "WorkBuddy" => {
-            "SELECT cwd, updated_at, is_playground FROM sessions WHERE deleted_at IS NULL AND cwd IS NOT NULL"
-        }
-        "Antigravity" => {
-            "SELECT workspace_uris, last_modified_time, 0 FROM conversation_summaries WHERE workspace_uris IS NOT NULL"
-        }
-        _ => return Err("未知工具".into()),
-    };
-    let mut q = c.prepare(sql)?;
-    let mut rows = q.query([])?;
-    let mut found = vec![];
-    while let Some(row) = rows.next()? {
-        let Ok(raw) = row.get::<_, String>(0) else {
-            continue;
-        };
-        let time = match tool {
-            "Antigravity" => row
-                .get::<_, String>(1)
-                .ok()
-                .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
-                .map(|t| t.timestamp_millis()),
-            "Codex" => row.get::<_, i64>(1).ok().and_then(|s| s.checked_mul(1000)),
-            _ => row.get(1).ok(),
-        };
-        let playground = row.get::<_, bool>(2).unwrap_or(false);
-        let paths = if tool == "Antigravity" {
-            let Ok(uris) = serde_json::from_str::<Vec<String>>(&raw) else {
-                continue;
-            };
-            uris.iter().filter_map(|u| uri_path(u)).collect::<Vec<_>>()
-        } else {
-            local_path(&raw).into_iter().collect()
-        };
-        for path in paths {
-            found.push(Entry {
-                tool: tool.into(),
-                path,
-                time,
-                playground,
-            });
-        }
-    }
-    Ok(found)
 }
 
 pub fn init(c: &Connection) -> Result<()> {

@@ -1,7 +1,8 @@
 const $ = (s) => document.querySelector(s);
 const api = (action, tool = "", path = "") =>
   window.__TAURI__.core.invoke("explorer", { action, tool, path });
-const tools = ["Codex", "Antigravity", "WorkBuddy"];
+const experimental = ["Claude Code", "Cursor", "VS Code"];
+const tools = ["Codex", "Antigravity", "WorkBuddy", ...experimental];
 const glyph = (n) => '<i aria-hidden="true">&#x' + n + ";</i>";
 const folder =
   '<svg viewBox="0 0 32 27" aria-hidden="true"><path fill="#dc9318" d="M1 5Q1 2 4 2H12L16 6H28Q31 6 31 9V22Q31 25 28 25H4Q1 25 1 22Z"/><path fill="#ffbf37" d="M1 4Q1 1 4 1H12L16 5H28Q31 5 31 8H1Z"/><rect x="3" y="8" width="26" height="10" rx="1" fill="#fff3ce"/><rect x="1" y="10" width="30" height="14" rx="2" fill="#ffd45b"/></svg>';
@@ -43,11 +44,14 @@ const displayName = (path) =>
       entry.name,
   )?.name || name(path);
 const drive = (p) => p.slice(0, 2).toUpperCase();
-function notice(text = "") {
+let noticeTimer;
+function notice(text = "", duration = 0) {
+  clearTimeout(noticeTimer);
+  noticeTimer = duration ? setTimeout(() => notice(), duration) : null;
   $("#notice").textContent = text;
   $("#notice").hidden = !text;
 }
-window.onunhandledrejection = (e) => notice("操作失败，请重试。" + e.reason);
+window.onunhandledrejection = (e) => notice(tr("操作失败，请重试。") + e.reason);
 const button = (parent, html, fn, cls = "") => {
   const b = document.createElement("button");
   b.innerHTML = html;
@@ -63,7 +67,7 @@ function tree() {
   button(
     nav,
     glyph("E80F") +
-      "全部工作目录<small>" +
+      tr("全部工作目录<small>") +
       new Set(
         links.filter((l) => !l.temporary).map((l) => l.path.toLowerCase()),
       ).size +
@@ -73,23 +77,27 @@ function tree() {
   );
   button(
     nav,
-    glyph("EDA2") + "磁盘总览",
+    glyph("EDA2") + tr("磁盘总览"),
     () => go({ ...home, analysis: "drives" }),
     v.analysis === "drives" ? "on" : "",
   ).id = "drives";
+  button(nav, glyph("E9D2") + tr("全盘增长检测"),
+    () => go({ ...home, analysis: "wholeDisk" }),
+    v.analysis === "wholeDisk" ? "on" : "");
   button(
     nav,
-    glyph("E9D2") + "空间分析",
+    glyph("E9D2") + tr("空间分析"),
     () => go({ ...home, analysis: true }),
     v.analysis === true ? "on" : "",
   ).id = "analyze";
-  button(nav, glyph("E823") + "最近工作", () => go({ ...home, analysis: "recent" }),
+  button(nav, glyph("E823") + tr("最近工作"), () => go({ ...home, analysis: "recent" }),
     v.analysis === "recent" ? "on" : "");
-  button(nav, glyph("E735") + "收藏夹<small>" +
+  button(nav, glyph("E735") + tr("收藏夹<small>") +
     new Set(links.filter(isPinned).map(e => e.path.toLowerCase())).size + "</small>",
     () => go({ ...home, favorites: true }), v.favorites ? "on" : "");
   nav.append(document.createElement("hr"));
   tools.forEach((t, i) => {
+    if (experimental.includes(t) && !links.some(entry => entry.tool === t)) return;
     const group = document.createElement("div");
     group.className = "group";
     nav.append(group);
@@ -105,21 +113,21 @@ function tree() {
       },
       "toggle",
     );
-    toggle.title = (folded ? "展开 " : "折叠 ") + t;
+    toggle.title = (folded ? tr("展开 ") : tr("折叠 ")) + t;
     toggle.disabled = !list.length && !temporary;
     button(
       group,
-      glyph(icon[i]) + t + "<small>" + list.length + "</small>",
+      glyph(icon[i] || "E943") + t + (experimental.includes(t) ? tr(" · 实验") : "") + "<small>" + list.length + "</small>",
       () => {
         collapsed.delete(t);
         go({ ...home, tool: t });
       },
       v.tool === t && !v.drive && !v.temporary ? "on" : "",
     );
-    if (!folded)
+    if (!folded && (!experimental.includes(t) || temporary))
       button(
         nav,
-        glyph("E81C") + "临时工作<small>" + temporary + "</small>",
+        glyph("E81C") + tr("临时工作<small>") + temporary + "</small>",
         () => go({ ...home, tool: t, temporary: true }),
         "drive " + (v.tool === t && v.temporary ? "on" : ""),
       );
@@ -129,7 +137,7 @@ function tree() {
           nav,
           glyph("EDA2") +
             esc(d) +
-            " 盘<small>" +
+            tr(" 盘<small>") +
             list.filter((l) => drive(l.path) === d).length +
             "</small>",
           () => go({ tool: t, drive: d, dirs: [] }),
@@ -147,13 +155,14 @@ function crumbs() {
       bar.insertAdjacentHTML("beforeend", glyph("E76C"));
     button(bar, esc(text), () => go(dest));
   };
-  add("全部工作目录", home);
-  if (v.favorites) add("收藏夹", { ...home, favorites: true });
-  if (v.analysis === "recent") add("最近工作", v);
-  else if (v.analysis) add(v.analysis === "drives" ? "磁盘总览" : "空间分析", v);
+  add(tr("全部工作目录"), home);
+  if (v.favorites) add(tr("收藏夹"), { ...home, favorites: true });
+  if (v.analysis === "recent") add(tr("最近工作"), v);
+  else if (v.analysis === "wholeDisk") add(tr("全盘增长检测"), v);
+  else if (v.analysis) add(v.analysis === "drives" ? tr("磁盘总览") : tr("空间分析"), v);
   if (v.tool) add(v.tool, { ...home, tool: v.tool });
-  if (v.temporary) add("临时工作", { ...home, tool: v.tool, temporary: true });
-  if (v.drive) add(v.drive + " 盘", { ...v, dirs: [] });
+  if (v.temporary) add(tr("临时工作"), { ...home, tool: v.tool, temporary: true });
+  if (v.drive) add(v.drive + tr(" 盘"), { ...v, dirs: [] });
   v.dirs.forEach((p, i) =>
     add(displayName(p), { ...v, dirs: v.dirs.slice(0, i + 1) }),
   );
@@ -164,10 +173,14 @@ function crumbs() {
 }
 
 function go(dest, offset = 0) {
+  if (noticeTimer) notice();
   if (offset) cursor += offset;
   else if (JSON.stringify(here()) !== JSON.stringify(dest)) {
     stack.splice(++cursor, Infinity, dest);
   }
+  const v = here();
+  countFeature(v.analysis === true ? "analysis" : v.analysis ||
+    (v.favorites ? "favorites" : isDir() ? "folder" : v.tool || v.drive ? "scope" : "home"));
   selected = null;
   $("#analysis").scrollTop = 0;
   search.value = "";
@@ -192,7 +205,7 @@ function scopeKey(view = here()) {
   ]);
 }
 function showReadError(error) {
-  notice("无法读取，请检查路径、磁盘连接和访问权限。" + error);
+  notice(tr("无法读取，请检查路径、磁盘连接和访问权限。") + error);
 }
 async function showView() {
   const id = ++seq;
@@ -212,13 +225,13 @@ async function showView() {
   render();
   if (!path || folderListings.has(path)) return;
   $("#empty").hidden = false;
-  $("#empty").textContent = "正在读取文件列表…";
+  $("#empty").textContent = tr("正在读取文件列表…");
   try {
     const result = await api("browse", "", path);
     if (id !== seq) return;
     folderListings.set(path, result);
     files = result.items;
-    if (result.skipped) notice(result.skipped + " 个项目无法读取");
+    if (result.skipped) notice(result.skipped + tr(" 个项目无法读取"));
     render();
   } catch (error) {
     if (id === seq) {
@@ -244,10 +257,14 @@ async function refresh(force = false, afterImport = false) {
   try {
     links = await api("list");
     if (!force || afterImport) await showView();
+    if (!force && !localStorage.getItem("previewOffered")) {
+      if (!links.length && !$("dialog[open]")) await openHistory();
+      localStorage.setItem("previewOffered", "1");
+    }
     finishProgress = scanProgress();
     const report = await api(force ? "rescan" : "overview");
     globalStats = report;
-    if (report.saveFailed) notice("统计已完成，但文件增长起点保存失败，请检查可用空间。");
+    if (report.saveFailed) notice(tr("统计已完成，但文件增长起点保存失败，请检查可用空间。"));
     diskReport = report.diskReport || null;
     if (force) {
       scopedStats.clear();
@@ -282,12 +299,16 @@ async function refresh(force = false, afterImport = false) {
   }
 }
 function updateSnapshotTime() {
-  const time = stats?.sampledAt || globalStats?.sampledAt;
+  if (here().analysis === "wholeDisk") {
+    $("#snapshotTime").textContent = "";
+    return;
+  }
+  const time = stats?.sampledAt;
   const label = $("#snapshotTime");
   label.textContent = refreshing
-    ? " · 正在更新统计…"
+    ? tr(" · 正在更新统计…")
     : time
-      ? " · 统计于 " + date(time) + " · F5 更新"
+      ? tr(" · 统计于 ") + date(time) + tr(" · F5 更新")
       : "";
 }
 function roots() {
@@ -378,10 +399,10 @@ function chart() {
   $("#total").textContent = stats
     ? size(stats.total[metric])
     : refreshing
-      ? "正在统计…"
-      : "按 F5 统计当前范围";
+      ? tr("正在统计…")
+      : tr("按 F5 统计当前范围");
   $("#meta").textContent = stats
-    ? stats.count.toLocaleString() + " 个文件 · 已去重"
+    ? stats.count.toLocaleString() + tr(" 个文件 · 已去重")
     : "";
   $("#distribution").hidden =
     !stats ||
@@ -391,10 +412,10 @@ function chart() {
   const warnings = [];
   if (stats.skipped)
     warnings.push(
-      "有 " + stats.skipped + " 项未计入（链接或无法读取），* 表示统计不完整",
+      tr("有 ") + stats.skipped + tr(" 项未计入（链接或无法读取），* 表示统计不完整"),
     );
   if (stats.unwatched)
-    warnings.push(stats.unwatched + " 个目录未能监听，定期重试");
+    warnings.push(stats.unwatched + tr(" 个目录未能监听，定期重试"));
   warning.textContent = warnings.join(" · ");
   warning.hidden = !warnings.length;
   const total = stats.total[metric];
@@ -410,13 +431,13 @@ function chart() {
   }));
   if (stats.shared[metric])
     parts.push({
-      label: "共享文件",
+      label: tr("共享文件"),
       bytes: stats.shared[metric],
       color: palette[4],
     });
   if (ranked.length > 4)
     parts.push({
-      label: "其他",
+      label: tr("其他"),
       bytes: ranked.slice(4).reduce((n, e) => n + e.exclusive[metric], 0),
       color: palette[5],
     });
@@ -430,10 +451,10 @@ function chart() {
       pct.toFixed(1) +
       "%" +
       (item
-        ? "（独占，点击定位）"
-        : label === "共享文件"
-          ? "（多个项目共同引用的文件）"
-          : "（其余项目）");
+        ? tr("（独占，点击定位）")
+        : label === tr("共享文件")
+          ? tr("（多个项目共同引用的文件）")
+          : tr("（其余项目）"));
     const action = item ? () => focusItem(item) : null;
     const segment = button(segments, "", action);
     segment.style.width = pct + "%";
@@ -469,12 +490,12 @@ function render() {
   $("#analysis").hidden = !analysis;
   $("article").classList.toggle("analyzing", analysis);
   search.placeholder =
-    here().analysis === "drives"
-      ? "筛选盘符"
-      : here().analysis === "recent" ? "搜索项目或工具"
+    here().analysis === "wholeDisk" ? tr("搜索盘符或目录路径") : here().analysis === "drives"
+      ? tr("筛选盘符")
+      : here().analysis === "recent" ? tr("搜索项目或工具")
       : analysis
-        ? "筛选目录和文件排行"
-        : "搜索当前列表";
+        ? tr("筛选目录和文件排行")
+        : tr("搜索当前列表");
   if (analysis) {
     selected = null;
     $("#gitBtn").disabled =
@@ -482,10 +503,11 @@ function render() {
       $("#remove").disabled =
       $("#copyPath").hidden =
         true;
-    $("#count").textContent = roots().length + " 个目录";
-    $("#detail").textContent = "仅统计已登记的工作目录";
+    $("#count").textContent = roots().length + tr(" 个目录");
+    $("#detail").textContent = tr("仅统计已登记的工作目录");
     $("#detail").title = "";
     if (here().analysis === "drives") renderDisks();
+    else if (here().analysis === "wholeDisk") renderWholeDisk();
     else if (here().analysis === "recent") renderRecent();
     else renderAnalysis();
     return;
@@ -494,9 +516,9 @@ function render() {
   const dir = isDir(),
     cols = $("#columns");
   const columns = dir
-    ? { name: "名称", time: "修改日期", type: "类型" }
-    : { name: "名称", time: "最近会话", drive: "盘符", tool: "使用工具" };
-  columns.usage = metric === "disk" ? "磁盘占用" : "文件大小";
+    ? { name: tr("名称"), time: tr("修改日期"), type: tr("类型") }
+    : { name: tr("名称"), time: tr("最近会话"), drive: tr("盘符"), tool: tr("使用工具") };
+  columns.usage = metric === "disk" ? tr("磁盘占用") : tr("文件大小");
   $("article").classList.toggle("inside", dir);
   cols.replaceChildren();
   for (const [k, title] of Object.entries(columns)) {
@@ -510,6 +532,7 @@ function render() {
       },
     );
   }
+  attachColumnResize(cols, dir);
   const q = search.value.trim().toLowerCase();
   shown = (dir ? files : roots()).filter((e) =>
     [e.name, e.path, e.tools?.join(" ")].join(" ").toLowerCase().includes(q),
@@ -519,10 +542,10 @@ function render() {
     e.usage =
       item?.size[metric] ?? (!e.dir && metric === "logical" ? e.bytes : null);
     e.type = e.dir
-      ? "文件夹"
+      ? tr("文件夹")
       : e.name.includes(".")
         ? e.name.split(".").pop().toUpperCase()
-        : "文件";
+        : tr("文件");
   }
   shown.sort((a, b) => {
     const av = a[order] ?? "",
@@ -580,7 +603,7 @@ function paintRows(scroll = false) {
           (dir
             ? ""
             : "<span><em>" +
-              esc(e.available ? e.tools.join(" · ") : "目录不可用") +
+              esc(e.available ? e.tools.join(" · ") : tr("目录不可用")) +
               "</em></span>") +
           meter(e) +
           "</div>",
@@ -605,19 +628,19 @@ new ResizeObserver(() => {
   if (shown.length > 160 && !here().analysis) paintRows();
 }).observe($rows);
 function updateEmpty(dir, q) {
-  $("#count").textContent = shown.length + (dir ? " 个项目" : " 个目录");
+  $("#count").textContent = shown.length + (dir ? tr(" 个项目") : tr(" 个目录"));
   const empty = $("#empty");
   empty.hidden = !!shown.length;
   if (!shown.length) {
     empty.replaceChildren();
-    if (!q && !dir && here().favorites) empty.textContent = "选中工作目录，点击「收藏」即可在这里查看并置顶。";
-    else if (q || dir) empty.textContent = q ? "没有匹配的项目" : "此文件夹为空";
+    if (!q && !dir && here().favorites) empty.textContent = tr("选中工作目录，点击「收藏」即可在这里查看并置顶。");
+    else if (q || dir) empty.textContent = q ? tr("没有匹配的项目") : tr("此文件夹为空");
     else {
       empty.innerHTML =
-        '<img src="brand.svg" width="80" alt=""><h2>把工作目录加入 AgentTree</h2><p><span id="autoIntro">可开启自动登记，也可以让 AI 登记当前项目。</span><br>只添加目录引用，文件保留在原位置。</p>';
-      button(empty, "让 AI 登记", () => promptFor("ai"), "primary");
-      button(empty, "选择文件夹", () => promptFor("add"));
-      button(empty, "自动登记设置", () => $("#settingsBtn").click());
+        tr('<img src="brand.svg" width="80" alt=""><h2>把工作目录加入 AgentTree</h2><p><span id="autoIntro">从本机工具导入已有项目，或手动选择目录。</span><br>只添加目录引用，文件保留在原位置。</p>');
+      button(empty, tr("导入历史"), () => openHistory(), "primary");
+      button(empty, tr("选择文件夹"), () => promptFor("add"));
+      button(empty, tr("自动登记设置"), () => $("#settingsBtn").click());
     }
   }
   choose(shown.findIndex((e) => e.path === selected?.path));
@@ -628,11 +651,11 @@ function meter(e) {
     return "<span>—</span>";
   const pct = stats?.total[metric] ? (100 * e.usage) / stats.total[metric] : 0;
   const tip = item
-    ? "磁盘占用 " +
+    ? tr("磁盘占用 ") +
       size(item.size.disk) +
-      " · 文件大小 " +
+      tr(" · 文件大小 ") +
       size(item.size.logical) +
-      " · 含共享文件"
+      tr(" · 含共享文件")
     : "";
   return (
     '<span class="meter" title="' +
@@ -652,7 +675,7 @@ function choose(i) {
   selected = shown[i];
   rowAt(i)?.setAttribute("aria-selected", "true");
   $("#detail").textContent =
-    selected?.path || here().dirs.at(-1) || "选中项目查看完整路径";
+    selected?.path || here().dirs.at(-1) || tr("选中项目查看完整路径");
   $("#detail").title = $("#detail").textContent;
   $("#copyPath").hidden = !selected && !isDir();
   $("#locate").disabled = !selected || selected.available === false;
@@ -660,8 +683,8 @@ function choose(i) {
   const pin = $("#pin");
   pin.disabled = !selected || isDir();
   const pinned = selected && !isDir() && isPinned(selected);
-  pin.title = pinned ? "取消收藏和置顶" : "收藏并置顶";
-  pin.innerHTML = pinned ? glyph("E735") + "已收藏" : glyph("E734") + "收藏";
+  pin.title = pinned ? tr("取消收藏和置顶") : tr("收藏并置顶");
+  pin.innerHTML = pinned ? glyph("E735") + tr("已收藏") : glyph("E734") + tr("收藏");
   $("#gitBtn").disabled = isDir()
     ? false
     : !selected || selected.available === false;
@@ -700,15 +723,12 @@ search.oninput = () => {
 $("#back").onclick = () => go(null, -1);
 $("#forward").onclick = () => go(null, 1);
 $("#up").onclick = parent;
-$("#refresh").onclick = () => refresh(true);
+$("#refresh").onclick = () => here().analysis === "wholeDisk" ? scanWholeDisk() : refresh(true);
 $("#locate").onclick = () => api("locate", "", selected.path);
 $("#copyPath").onclick = () => copy($("#detail").textContent);
 async function copy(text) {
   await navigator.clipboard.writeText(text);
-  notice("已复制到剪贴板");
-  setTimeout(() => {
-    if ($("#notice").textContent === "已复制到剪贴板") notice();
-  }, 2000);
+  notice(tr("已复制到剪贴板"), 2000);
 }
 function theme(dark) {
   document.documentElement.classList.toggle("dark", dark);
@@ -741,25 +761,26 @@ document.onkeydown = (e) => {
   }
 };
 async function promptFor(mode) {
+  if (mode === "add" || mode === "ai") countFeature(mode);
   const path = selected?.path,
     preview = $("#preview"),
     ok = $("#ok");
   const [title, intro, label] = {
     ai: [
-      "让 AI 登记",
-      "选择工具和登记范围，然后复制提示词或打开批量导入。",
-      "复制提示词",
+      tr("让 AI 登记"),
+      tr("选择工具和登记范围，然后复制提示词或打开批量导入。"),
+      tr("复制提示词"),
     ],
-    add: ["添加工作目录", "选择使用这个目录的工具。", "选择文件夹"],
+    add: [tr("添加工作目录"), tr("选择使用这个目录的工具。"), tr("选择文件夹")],
     remove: [
-      "移除目录引用",
-      "仅解除所选工具与目录的关联，原文件将保留。",
-      "移除引用",
+      tr("移除目录引用"),
+      tr("仅解除所选工具与目录的关联，原文件将保留。"),
+      tr("移除引用"),
     ],
     open: [
-      "打开文件",
-      "系统将通过默认程序打开此文件。请只打开可信文件。",
-      "打开",
+      tr("打开文件"),
+      tr("系统将通过默认程序打开此文件。请只打开可信文件。"),
+      tr("打开"),
     ],
   }[mode];
   dlg.querySelector("h2").textContent = title;
@@ -792,7 +813,7 @@ async function promptFor(mode) {
       select.hidden = bulk;
       if (bulk) {
         preview.textContent =
-          "请打开 AgentTree，进入「导入历史」。预览会列出本机 Codex、Antigravity 和 WorkBuddy 的候选目录。核对后点击「全选当前结果」，再点击「导入所选」。请保留原文件，最后告诉我实际登记了多少条关联。";
+          tr("请打开 AgentTree，进入「导入历史」。预览会列出本机支持的工具所关联的候选目录。核对后点击「全选当前结果」，再点击「导入所选」。请保留原文件，最后告诉我实际登记了多少条关联。");
         ok.disabled = false;
         return;
       }
@@ -801,13 +822,13 @@ async function promptFor(mode) {
         const command = await api("registerCommand", tool);
         if (request !== id) return;
         preview.textContent =
-          "请只登记当前 " +
+          tr("请只登记当前 ") +
           tool +
-          " 项目或对话。有项目的，请在项目根目录运行。一次性任务请在已确认的独立产物目录运行。没有明确目录就先告诉我。请用 PowerShell 运行以下命令，并回复登记结果。\n\n" +
+          tr(" 项目或对话。有项目的，请在项目根目录运行。一次性任务请在已确认的独立产物目录运行。没有明确目录就先告诉我。请用 PowerShell 运行以下命令，并回复登记结果。\n\n") +
           command;
         ok.disabled = false;
       } catch (e) {
-        if (request === id) preview.textContent = "未能生成登记命令。" + e;
+        if (request === id) preview.textContent = tr("未能生成登记命令。") + e;
       }
     };
     select.onchange = updatePrompt;
@@ -842,4 +863,11 @@ async function promptFor(mode) {
 }
 for (const mode of ["add", "ai", "remove"])
   $("#" + mode).onclick = () => promptFor(mode);
-refresh();
+$("#extras").addEventListener("beforetoggle", (event) => {
+  if (event.newState !== "open") return;
+  const rect = $("#more").getBoundingClientRect();
+  $("#extras").style.left = rect.left + "px";
+  $("#extras").style.top = rect.bottom + 5 + "px";
+});
+$("#extras").addEventListener("click", () => $("#extras").hidePopover(), true);
+document.addEventListener("DOMContentLoaded", () => refresh(), {once:true});

@@ -86,6 +86,13 @@ fn recent_times() -> std::collections::HashMap<(String, String), Vec<i64>> {
 fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
     let mut db = index()?;
     match action {
+        "wholeDiskLatest" => agenttree::whole_disk::latest(&db),
+        "wholeDiskScan" => agenttree::whole_disk::scan(&mut db),
+        "wholeDiskProgress" => Ok(agenttree::whole_disk::progress()),
+        "wholeDiskCancel" => {
+            agenttree::whole_disk::cancel();
+            Ok(Value::Null)
+        }
         "pressure" => agenttree::pressure::inspect(&db, path),
         "overview" | "rescan" => {
             let global = path.is_empty() && tool.is_empty();
@@ -120,7 +127,14 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
                 .map_err(|_| "请重启以恢复统计")?;
             if global && action == "overview" {
                 let latest = LATEST.lock().unwrap();
-                if !latest.is_null() {
+                let current: HashSet<_> = paths.iter().map(|p| key(&p.to_string_lossy())).collect();
+                let cached = latest["items"].as_array().map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item["path"].as_str().map(key))
+                        .collect::<HashSet<_>>()
+                });
+                if cached.as_ref() == Some(&current) {
                     return Ok(latest.clone());
                 }
             }
@@ -166,8 +180,9 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             }).collect::<Vec<_>>();
             Ok(json!(entries))
         }
+        "registerCommand" if !agenttree::TOOLS.contains(&tool) => Err("不支持的工具".into()),
         "registerCommand" => Ok(json!(format!(
-            "$p = Start-Process -FilePath '{}' -ArgumentList 'register','{}' -WorkingDirectory (Get-Location).Path -WindowStyle Hidden -Wait -PassThru; if ($p.ExitCode -ne 0) {{ throw '登记失败。请检查索引写入权限，或在 AgentTree 中手动添加目录。' }}; Write-Output ('已登记 ' + (Get-Location).Path)",
+            "$p = Start-Process -FilePath '{}' -ArgumentList 'register','\"{}\"' -WorkingDirectory (Get-Location).Path -WindowStyle Hidden -Wait -PassThru; if ($p.ExitCode -ne 0) {{ throw '登记失败。请检查索引写入权限，或在 AgentTree 中手动添加目录。' }}; Write-Output ('已登记 ' + (Get-Location).Path)",
             env::current_exe()?
                 .display()
                 .to_string()
@@ -222,11 +237,12 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
         }
         "preview" | "diagnose" => {
             let home = env::var_os("USERPROFILE").ok_or("无法定位用户目录")?;
-            let files = agenttree::sources(
+            let files = agenttree::preview_sources(
                 Path::new(&home),
                 env::var_os("CODEX_HOME")
                     .filter(|v| !v.is_empty())
                     .map(Into::into),
+                env::var_os("APPDATA").as_deref().map(Path::new),
             );
             if action == "diagnose" {
                 return Ok(agenttree::diagnose(&files));
@@ -247,9 +263,14 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             for (source, file) in files {
                 match agenttree::read(source, &file) {
                     Ok(rows) => entries.extend(rows),
-                    Err(_) => errors.push(source),
+                    Err(e) if agenttree::unsupported(&*e) => {
+                        errors.push(format!("{source} 该版本暂不支持"))
+                    }
+                    Err(_) => errors.push(format!("{source} 暂时无法读取")),
                 }
             }
+            errors.sort();
+            errors.dedup();
             entries.sort_by_key(|e| std::cmp::Reverse(e.time));
             let mut candidates_seen = HashSet::new();
             let mut duplicates = 0;

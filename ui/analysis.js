@@ -1,19 +1,19 @@
 // Shares the explorer's current report, selection scope and units.
 let period = 1;
 let growthRoot = "";
-const periodLabels = ["今日", "近 7 天", "近 30 天"];
+const periodLabels = [tr("今日"), tr("近 7 天"), tr("近 30 天")];
 const deltaText = (n) =>
-  n === 0 ? "无变化" : (n > 0 ? "+" : "−") + size(Math.abs(n));
+  n === 0 ? tr("无变化") : (n > 0 ? "+" : "−") + size(Math.abs(n));
 const stamp = (ms) =>
   date(ms).slice(5) + ":" + String(new Date(ms).getSeconds()).padStart(2, "0");
 function renderAnalysis() {
   const area = $("#analysis");
   if (!stats || !stats.items.length) {
     area.innerHTML = stats
-      ? "<h2>暂无工作目录</h2><p>添加目录后可在这里查看空间分布和变化。</p>"
+      ? tr("<h2>暂无工作目录</h2><p>添加目录后可在这里查看空间分布和变化。</p>")
       : refreshing
-        ? "<p>正在统计工作目录…</p>"
-        : "<p>按 F5 读取空间统计。</p>";
+        ? tr("<p>正在统计工作目录…</p>")
+        : tr("<p>按 F5 读取空间统计。</p>");
     return;
   }
   const { history: h } = stats,
@@ -21,28 +21,31 @@ function renderAnalysis() {
   const q = search.value.trim().toLowerCase();
   const match = (e) => e.path.toLowerCase().includes(q);
   const points = h.points.filter((p) => p.ms >= base.start);
-  const valid = points.length >= 2 && !stats.incomplete;
+  const excluded = h.excluded || [];
+  const comparable = h.comparable ?? !stats.incomplete;
+  const valid = points.length >= 2 && comparable;
+  const excludedPaths = new Set(excluded.map(e => e.path));
   const change = valid ? points.at(-1)[metric] - points[0][metric] : null;
   const info = stats.incomplete
-    ? "有目录不可用或读取失败，本次不记录历史"
+    ? (comparable ? tr("趋势仅统计 ") + (stats.items.length - excluded.length) + tr(" 个可完整读取的目录") : tr("本次没有可完整统计的目录"))
     : h.reset >= base.start
-      ? "目录范围变化，趋势从最近一次变更后开始"
-      : "仅比较已记录的快照";
+      ? tr("目录范围变化，趋势从最近一次变更后开始")
+      : tr("仅比较已记录的快照");
   const scroll = area.scrollTop;
   area.innerHTML = `
- <div class="analysisTitle"><h2>空间分析</h2><div class="metrics" id="units"></div></div>
- <div class="summaryLine"><strong>${size(stats.total[metric])}</strong><span>${stats.count.toLocaleString()} 个文件 · 已去重</span>
- <span id="net">${valid ? "净变化 " + deltaText(change) : stats.incomplete ? "统计不完整" : "暂无历史"}</span>
+ <div class="analysisTitle"><h2>${tr("空间分析")}</h2><div class="metrics" id="units"></div></div>
+ <div class="summaryLine"><strong>${size(stats.total[metric])}</strong><span>${stats.count.toLocaleString()} ${tr("个文件 · 已去重")}</span>
+ <span id="net">${valid ? (stats.incomplete ? tr("可比目录净变化 ") : tr("净变化 ")) + deltaText(change) : !comparable ? tr("统计不完整") : points.length ? tr("已记录起点") : tr("暂无历史")}</span>
  <div class="metrics" id="period"></div></div>
  <div class="two">
-   <section><h3>空间分布 <small>按独占大小</small></h3><div id="treemap"></div></section>
-   <section><h3>占用趋势 <small>${periodLabels[period]}</small></h3><div id="trend"></div></section>
+   <section><h3>${tr("空间分布")} <small>${tr("按独占大小")}</small></h3><div id="treemap"></div></section>
+   <section><h3>${tr("占用趋势")} <small>${periodLabels[period]}</small></h3><div id="trend"></div></section>
  </div>
- <div class="context">${info}${stats.skipped ? " · " + stats.skipped + " 项未计入" : ""} · 不代表整盘剩余空间</div>
+ <div class="context">${info}${stats.skipped ? " · " + stats.skipped + tr(" 项未计入") : ""} · ${tr("不代表整盘剩余空间")}</div>
  <section id="fileGrowth" class="lower"></section>
  <div class="two lower">
-   <section><h3>目录增长排行 <small>含共享文件</small></h3><div id="growth"></div></section>
-   <section><h3>大文件 <small>前 10 项 · 点击定位</small></h3><div id="largest"></div></section>
+   <section><h3>${tr("目录增长排行")} <small>${tr("含共享文件")}</small></h3><div id="growth"></div></section>
+   <section><h3>${tr("大文件")} <small>${tr("前 10 项 · 点击定位")}</small></h3><div id="largest"></div></section>
  </div>`;
   function toggle(group, label, active, fn) {
     const b = button($(group), label, fn);
@@ -51,7 +54,7 @@ function renderAnalysis() {
   for (const k of ["disk", "logical"])
     toggle(
       "#units",
-      k === "disk" ? "磁盘占用" : "文件大小",
+      k === "disk" ? tr("磁盘占用") : tr("文件大小"),
       metric === k,
       () => {
         metric = k;
@@ -64,7 +67,20 @@ function renderAnalysis() {
       renderAnalysis();
     }),
   );
-  drawTrend(points, valid);
+  if (excluded.length) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = tr("已排除 ") + excluded.length + tr(" 个目录 · ") +
+      excluded.reduce((n, e) => n + e.missing, 0) + tr(" 项未读到，检查访问权限或磁盘连接后按 F5 重试");
+    details.append(summary);
+    for (const e of excluded) {
+      const line = document.createElement("div");
+      line.textContent = e.path + " · " + e.missing + tr(" 项未读到");
+      details.append(line);
+    }
+    area.querySelector(".context").append(details);
+  }
+  drawTrend(points, valid, comparable);
   drawMap();
   drawFileGrowth(match);
   const ranking = stats.items
@@ -78,7 +94,7 @@ function renderAnalysis() {
         initial,
         isNew: first && first.ms > base.at,
         delta:
-          !stats.incomplete && first && first.ms < h.now
+          comparable && !excludedPaths.has(item.path) && first && first.ms < h.now
             ? item.size[metric] - initial
             : null,
       };
@@ -90,16 +106,16 @@ function renderAnalysis() {
     );
   const growth = $("#growth");
   for (const { item, first, initial, isNew, delta } of ranking) {
-    const note = stats.incomplete
-      ? "统计不完整"
+    const note = !comparable || excludedPaths.has(item.path)
+      ? tr("统计不完整")
       : !first
-        ? "暂无历史"
-        : (isNew ? "新增 · 初始 " : "基线 ") +
+        ? tr("暂无历史")
+        : (isNew ? tr("新增 · 初始 ") : tr("基线 ")) +
           size(initial) +
           " · " +
           stamp(first.ms);
     const amount =
-      delta === null ? (isNew ? "新增目录" : "暂无历史") : deltaText(delta);
+      delta === null ? (isNew ? tr("新增目录") : tr("暂无历史")) : deltaText(delta);
     const row = document.createElement("div");
     growth.append(row);
     const b = button(
@@ -111,7 +127,7 @@ function renderAnalysis() {
     if (stats.growth) {
       const focus = button(
         row,
-        "文件增长",
+        tr("文件增长"),
         () => {
           growthRoot = item.path;
           drawFileGrowth(match);
@@ -119,7 +135,7 @@ function renderAnalysis() {
         },
         "focusGrowth",
       );
-      focus.title = "查看比较起点以来该目录的文件增长";
+      focus.title = tr("查看比较起点以来该目录的文件增长");
     }
   }
   const largest = $("#largest");
@@ -134,7 +150,7 @@ function renderAnalysis() {
   }
   for (const div of [growth, largest])
     if (!div.children.length)
-      div.textContent = q ? "没有匹配的项目" : "暂无文件";
+      div.textContent = q ? tr("没有匹配的项目") : tr("暂无文件");
   area.scrollTop = scroll;
 }
 function drawFileGrowth(match) {
@@ -142,18 +158,18 @@ function drawFileGrowth(match) {
     data = stats.growth;
   if (!data) {
     box.innerHTML =
-      "<h3>文件增长</h3><small>目录统计不完整，等待下一次完整扫描。</small>";
+      tr("<h3>文件增长</h3><small>文件增长需要全部登记目录读完。请查看上方未读到的目录，处理后按 F5 重试。</small>");
     return;
   }
   if (!Object.hasOwn(data.roots, growthRoot)) growthRoot = "";
   const plus = data.added[metric],
     minus = data.removed[metric];
-  box.innerHTML = `<h3>文件增长 <small>自 ${date(data.at)} 起 · 前 10 项</small>
-    <select id="growthRoot" aria-label="筛选文件增长目录"><option value="">全部工作目录</option></select></h3>
-    <div class="growthTotals">全部目录
-      <span class="increase">增加 ${size(plus)}</span>
-      <span class="decrease">减少 ${size(minus)}</span>
-      <span>净变化 ${deltaText(plus - minus)}</span></div>
+  box.innerHTML = `<h3>${tr("文件增长")} <small>${tr("自")} ${date(data.at)} ${tr("起 · 前 10 项")}</small>
+    <select id="growthRoot" aria-label="${tr("筛选文件增长目录")}"><option value="">${tr("全部工作目录")}</option></select></h3>
+    <div class="growthTotals">${tr("全部目录")}
+      <span class="increase">${tr("增加")} ${size(plus)}</span>
+      <span class="decrease">${tr("减少")} ${size(minus)}</span>
+      <span>${tr("净变化")} ${deltaText(plus - minus)}</span></div>
     <div id="changedFiles"></div>`;
   const roots = $("#growthRoot");
   for (const path of Object.keys(data.roots).sort()) {
@@ -169,7 +185,7 @@ function drawFileGrowth(match) {
   for (const f of files.filter(match)) {
     const path = f.path;
     const note =
-      (f.before === null ? "新出现" : size(f.before)) +
+      (f.before === null ? tr("新出现") : size(f.before)) +
       " → " +
       size((f.before || 0) + f.bytes);
     const b = button(
@@ -182,27 +198,34 @@ function drawFileGrowth(match) {
         try {
           await api("locate", "", path);
         } catch {
-          notice("文件已移动或无法访问，请刷新后重试。");
+          notice(tr("文件已移动或无法访问，请刷新后重试。"));
         }
       },
     );
-    b.title = "在资源管理器中定位 " + path;
+    b.title = tr("在资源管理器中定位 ") + path;
   }
   if (!list.children.length)
     list.textContent = files.length
-      ? "前 10 项中没有匹配的文件"
-      : "从起算时间至今，所选范围内没有占用增加的文件。";
+      ? tr("前 10 项中没有匹配的文件")
+      : tr("从起算时间至今，所选范围内没有占用增加的文件。");
 }
 function drill(path) {
   go({ ...home, dirs: [path] });
 }
 
-function drawTrend(points, valid) {
+function drawTrend(points, valid, comparable) {
   const box = $("#trend");
   if (!valid) {
-    box.textContent = stats.incomplete
-      ? "等待一次完整扫描"
-      : "暂无历史 · 后续快照会显示变化";
+    if (!comparable) {
+      box.textContent = tr("没有可比较的完整目录，请查看下方未读到的项目。");
+    } else if (points.length) {
+      const first = points[0];
+      box.innerHTML = tr('<strong>已记录起点 · ') + size(first[metric]) +
+        '</strong><span>' + stamp(first.ms) + '</span>' +
+        tr('<span>下次启动或按 F5 更新后显示趋势。1 分钟内相同读数会合并。</span>');
+    } else {
+      box.textContent = tr("此时段暂无记录，按 F5 更新统计。");
+    }
     return;
   }
   const values = points.map((p) => p[metric]);
@@ -216,7 +239,7 @@ function drawTrend(points, valid) {
   ]);
   const coords = xy.map((pair) => pair.join(",")).join(" ");
   box.innerHTML = `<span>${size(high)}</span>
- <svg viewBox="0 0 400 128" preserveAspectRatio="none" role="img" aria-label="容量趋势">
+ <svg viewBox="0 0 400 128" preserveAspectRatio="none" role="img" aria-label="${tr("容量趋势")}">
  <path d="M0 10H400 M0 64H400 M0 116H400" stroke="var(--line)" stroke-dasharray="4 4"/>
  <polygon points="2,127 ${coords} 398,127" fill="currentColor" opacity=".10"/>
  <polyline points="${coords}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/>
@@ -255,18 +278,18 @@ function drawMap() {
   }));
   if (stats.shared[metric])
     parts.push({
-      label: "共享文件",
+      label: tr("共享文件"),
       bytes: stats.shared[metric],
       color: "#545968",
     });
   if (all.length > 11)
     parts.push({
-      label: "其他",
+      label: tr("其他"),
       bytes: all.slice(11).reduce((s, e) => s + e.exclusive[metric], 0),
       color: "#647487",
     });
   if (!parts.length) {
-    map.textContent = "当前没有可计量的文件";
+    map.textContent = tr("当前没有可计量的文件");
     return;
   }
   // Recursively divide the longer edge near half of the remaining byte count.

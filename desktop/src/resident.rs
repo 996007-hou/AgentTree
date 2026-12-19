@@ -26,6 +26,7 @@ static PARKED: AtomicBool = AtomicBool::new(false);
 static ALERT: Mutex<Option<u64>> = Mutex::new(None);
 static OPENING: AtomicBool = AtomicBool::new(false);
 static SINCE: AtomicI64 = AtomicI64::new(0);
+static DISCOVERY_REVISION: AtomicI64 = AtomicI64::new(0);
 static DISCOVERY_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -104,16 +105,18 @@ pub fn settings(change: Option<&str>) -> Result<Value> {
 }
 
 pub fn status() -> Value {
-    json!({"bytes":*ALERT.lock().unwrap(),"discovery":DISCOVERY_ERROR.lock().unwrap().clone(),"automatic":SINCE.load(SeqCst)>0})
+    json!({"bytes":*ALERT.lock().unwrap(),"discovery":DISCOVERY_ERROR.lock().unwrap().clone(),"automatic":SINCE.load(SeqCst)>0,"discoveryRevision":DISCOVERY_REVISION.load(SeqCst)})
 }
 
 fn discover() {
     let mut monitor = agenttree::monitor::Monitor::default();
     let mut prior = 0;
+    let mut previous_entries = None;
     loop {
         let since = SINCE.load(SeqCst);
         if prior != since {
             monitor = Default::default();
+            previous_entries = None;
             prior = since;
             *DISCOVERY_ERROR.lock().unwrap() = None;
         }
@@ -127,10 +130,17 @@ fn discover() {
                         .map(Into::into),
                 );
                 let mut db = index()?;
-                monitor.poll_since(&mut db, &files, Some(since))
+                monitor.poll_since(&mut db, &files, Some(since))?;
+                agenttree::list(&db)
             })();
             match result {
-                Ok(_) => *DISCOVERY_ERROR.lock().unwrap() = monitor.failure(),
+                Ok(entries) => {
+                    if previous_entries.as_ref() != Some(&entries) {
+                        DISCOVERY_REVISION.fetch_add(1, SeqCst);
+                        previous_entries = Some(entries);
+                    }
+                    *DISCOVERY_ERROR.lock().unwrap() = monitor.failure();
+                }
                 Err(e) => *DISCOVERY_ERROR.lock().unwrap() = Some(e.to_string()),
             }
         }

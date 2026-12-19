@@ -99,3 +99,34 @@ fn actual_copy_move_delete_and_top_files() {
     assert_eq!(top[0]["bytes"], 15360);
     assert_eq!(top[9]["bytes"], 6144);
 }
+
+#[test]
+fn incomplete_root_does_not_block_healthy_roots_or_inflate_shared_bytes() {
+    let mut db = Connection::open_in_memory().unwrap();
+    let mut report = data(&[("a", 20), ("b", 30), ("c", 40)]);
+    report["incomplete"] = json!(true);
+    report["items"][0]["skipped"] = json!(3);
+    report["items"][0]["links"] = json!(1);
+    report["items"][1]["exclusive"] = json!({"disk":20,"logical":20});
+    report["items"][2]["exclusive"] = json!({"disk":30,"logical":30});
+    report["overlaps"] = json!([{"paths":["a","b","c"],"size":{"disk":10,"logical":10}}]);
+    let first = capture(&mut db, &report, NOW).unwrap();
+    assert_eq!(first["excluded"], json!([{"path":"a","missing":2}]));
+    assert_eq!(first["points"][0]["disk"], 60);
+    assert!(first["periods"][1]["sizes"]["a"].is_null());
+    let next = capture(&mut db, &report, NOW + 61000).unwrap();
+    assert_eq!(next["points"].as_array().unwrap().len(), 2);
+    let recovered = capture(
+        &mut db,
+        &data(&[("a", 20), ("b", 30), ("c", 40)]),
+        NOW + 62000,
+    )
+    .unwrap();
+    assert_eq!(recovered["points"].as_array().unwrap().len(), 1);
+    for row in report["items"].as_array_mut().unwrap() {
+        row["skipped"] = json!(4);
+    }
+    let none = capture(&mut db, &report, NOW + 63000).unwrap();
+    assert_eq!(none["comparable"], false);
+    assert_eq!(none["now"], NOW + 62000);
+}

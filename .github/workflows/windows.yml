@@ -1,0 +1,78 @@
+name: Windows build
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check version and test
+        run: |
+          $version = (Get-Content desktop/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag mismatch' }
+          cargo test --locked
+          if ($LASTEXITCODE) { throw 'Rust tests failed' }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test interface with Edge
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.0
+          if ($LASTEXITCODE) { throw 'Browser driver unavailable' }
+          node --test tests/workspace.cjs tests/desktop.cjs
+      - name: Build and smoke test
+        run: |
+          $zip = "$env:RUNNER_TEMP/nsis.zip"
+          Invoke-WebRequest https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne 'C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1') { throw 'Unexpected NSIS checksum' }
+          Expand-Archive $zip "$env:RUNNER_TEMP/compiler"
+          $compiler = "$env:RUNNER_TEMP/compiler/nsis-3.11/makensis.exe"
+          ./desktop/installer/smoke.ps1 -MakeNsis $compiler
+          ./desktop/installer/package.ps1 -MakeNsis $compiler
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: desktop/target/release/bundle/*-x64-setup.exe*
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - name: Publish tagged release with checksums
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @(Get-ChildItem -File *-x64-setup.exe* | ForEach-Object { $_.FullName })
+          if ($files.Count -ne 2) { throw 'Missing installer or SHA-256' }
+          $checksum = Get-Content *.sha256 -Raw
+          $existing = gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --json assets,isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $release = $existing | ConvertFrom-Json
+            $missing = @($files | Where-Object { (Split-Path $_ -Leaf) -notin $release.assets.name })
+            if ($release.isDraft -or $missing.Count) { throw 'Existing release is incomplete. Review its assets before publishing.' }
+            Write-Output 'Release already contains both required assets.'
+            exit 0
+          } else {
+            gh release create $env:GITHUB_REF_NAME @files --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "AgentTree $env:GITHUB_REF_NAME" --notes "SHA-256 $checksum"
+          }
+          if ($LASTEXITCODE) { throw 'Release upload failed' }
+          gh release edit $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --draft=false
+          if ($LASTEXITCODE) { throw 'Release publish failed' }

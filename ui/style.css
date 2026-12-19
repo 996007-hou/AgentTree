@@ -388,16 +388,40 @@ article {
 #columns,
 .row {
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) 20% 9% 17% 23%;
+  grid-template-columns: var(--column-0, 31%) var(--column-1, 20%) var(--column-2, 9%) var(--column-3, 17%) var(--column-4, 23%);
   align-items: center;
 }
 #columns {
   height: 43px;
   flex: none;
   border-bottom: 1px solid var(--line);
-  margin-right: 14px;
+  position: relative;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+.columnGrip {
+  position: relative;
+  grid-row: 1;
+  justify-self: end;
+  transform: translateX(50%);
+  z-index: 1;
+  width: 12px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.columnGrip:is(:hover, :active, :focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 5px 5px;
+  background: var(--accent);
 }
 #columns button {
+  grid-row: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   justify-content: flex-start;
   color: var(--sub);
   font-size: 13px;
@@ -405,7 +429,7 @@ article {
   border-right: 1px solid var(--line);
   padding: 3px 12px;
 }
-#columns button:last-child {
+#columns button:last-of-type {
   border: 0;
 }
 #rows {
@@ -547,7 +571,7 @@ select {
   }
   #columns,
   .row {
-    grid-template-columns: minmax(115px, 1fr) 25% 10% 17% 21%;
+    grid-template-columns: var(--column-0, 27%) var(--column-1, 25%) var(--column-2, 10%) var(--column-3, 17%) var(--column-4, 21%);
   }
   #bar button {
     padding: 7px;
@@ -557,7 +581,7 @@ select {
   }
 }
 .inside :is(#columns, .row) {
-  grid-template-columns: minmax(140px, 1fr) 25% 15% 28%;
+  grid-template-columns: var(--column-0, 32%) var(--column-1, 25%) var(--column-2, 15%) var(--column-3, 28%);
 }
 #usage {
   margin: 0 12px;
@@ -788,3 +812,24 @@ select {
 .timeline time {color: var(--accent);}
 .timeline small:last-child {text-align: right;}
 #bar {overflow-x: auto;}
+
+#extras {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 5px 20px #0002;
+  padding: 5px;
+}
+#extras button { display: flex; width: 100%; justify-content: flex-start; }
+#usageCounts { margin: 10px 0; }
+#usageCounts summary { color: var(--accent); cursor: pointer; }
+#featureCounts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0; }
+
+:lang(en) #bar button { padding-inline: 7px; gap: 5px; }
+:lang(en) nav button { font-size: 13px; gap: 5px; }
+:lang(en) #settingsTabs button { padding-inline: 10px; }
+:lang(en) #historyTools { flex-wrap: wrap; }
+:lang(en) #historyActions button { width: auto; }
+:lang(en) #usage .summary { flex-wrap: wrap; }

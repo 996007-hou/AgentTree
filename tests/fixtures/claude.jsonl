@@ -1,0 +1,4 @@
+{"type":"queue-operation","timestamp":"2024-01-01T00:00:00Z"}
+{"type":"user","cwd":"X:\\Demo\\A-B","timestamp":"2024-01-01T00:00:01.123Z"}
+{"type":"assistant","cwd":"x:\\Demo\\A-B","timestamp":"2024-01-01T00:00:02.999Z"}
+{"type":"user","cwd":"\\\\server\\share","timestamp":"2024-01-01T00:00:03Z"}

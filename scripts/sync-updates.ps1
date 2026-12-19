@@ -1,5 +1,5 @@
-# Run after a verified desktop version commit. Never publish a partial batch.
-param([switch]$CheckOnly)
+# Run after a verified desktop version commit. PublishNow is for explicit releases.
+param([switch]$CheckOnly, [switch]$PublishNow)
 $ErrorActionPreference = 'Stop'
 
 function Invoke-ProjectGit {
@@ -34,6 +34,7 @@ try {
         if ($pending % 5 -eq 0) { $target = $rev }
     }
     Write-Output "Pending desktop updates: $pending. Batch size: 5."
+    if ($PublishNow) { $target = Invoke-ProjectGit rev-parse HEAD }
     if (!$target -or $CheckOnly) { return }
     if (Invoke-ProjectGit status --porcelain) { throw 'Review uncommitted changes first' }
     Invoke-ProjectGit diff --check $base $target
