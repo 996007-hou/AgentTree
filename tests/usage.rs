@@ -21,6 +21,28 @@ fn changed(c: &mut Cache, p: &[PathBuf], children: bool) -> serde_json::Value {
     }
 }
 
+fn assert_idle(c: &mut Cache, paths: &[PathBuf], expected: &serde_json::Value) {
+    let start = Instant::now();
+    let mut quiet_polls = 0;
+    // Windows may deliver delayed directory notifications after the first scan.
+    // Verify that any follow-up scan preserves the totals and that polling settles.
+    while quiet_polls < 3 {
+        if let Some(report) = c.poll(paths, false, false) {
+            for field in ["total", "shared", "count", "skipped", "unwatched"] {
+                assert_eq!(report[field], expected[field]);
+            }
+            quiet_polls = 0;
+        } else {
+            quiet_polls += 1;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(4),
+            "notifications did not settle"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn parallel_roots_reuse_clean_snapshots_and_preserve_totals() {
     let d = tempdir().unwrap();
@@ -33,9 +55,7 @@ fn parallel_roots_reuse_clean_snapshots_and_preserve_totals() {
     let initial = changed(&mut cache, &roots, false);
     assert_eq!(initial["count"], 16);
     assert_eq!(initial["total"]["logical"], 16 * 1024);
-    for _ in 0..9 {
-        assert!(cache.poll(&roots, false, false).is_none());
-    }
+    assert_idle(&mut cache, &roots, &initial);
     for root in &roots[..5] {
         fs::write(root.join("data"), [1; 2048]).unwrap();
     }
@@ -82,7 +102,7 @@ fn overlapping_roots_and_hardlinks() {
     assert!(s["total"]["disk"].as_u64().unwrap() > 0);
     assert_eq!(s["skipped"], 0);
     assert_eq!(s["unwatched"], 0);
-    assert!(c.poll(&paths, false, false).is_none());
+    assert_idle(&mut c, &paths, &s);
 }
 
 #[test]
