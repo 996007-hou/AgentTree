@@ -17,7 +17,7 @@ cargo build --release --locked --manifest-path desktop/Cargo.toml
 
 ## 构建安装包
 
-在 Windows x64 MSVC 环境中准备 NSIS 3.11，将 `makensis.exe` 所在目录加入 PATH，或通过 `-MakeNsis` 指定其路径。运行 [打包脚本](../desktop/installer/package.ps1) 生成安装包及 SHA-256 校验文件，输出在 `desktop/target/release/bundle`。另有 [隔离安装测试](../desktop/installer/smoke.ps1)，跳过开始菜单及注册表写入。
+在 Windows x64 MSVC 环境中准备 NSIS 3.x（本地使用 3.11），将 `makensis.exe` 所在目录加入 PATH，或通过 `-MakeNsis` 指定其路径。GitHub Actions 使用 Windows Server 2022 镜像自带的 NSIS。运行 [打包脚本](../desktop/installer/package.ps1) 生成安装包及 SHA-256 校验文件，输出在 `desktop/target/release/bundle`。另有 [隔离安装测试](../desktop/installer/smoke.ps1)，跳过开始菜单及注册表写入。
 
 ## 项目状态
 

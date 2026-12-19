@@ -33,11 +33,10 @@ jobs:
           node --test tests/workspace.cjs tests/desktop.cjs
       - name: Build and smoke test
         run: |
-          $zip = "$env:RUNNER_TEMP/nsis.zip"
-          Invoke-WebRequest https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip -OutFile $zip
-          if ((Get-FileHash $zip).Hash -ne 'C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1') { throw 'Unexpected NSIS checksum' }
-          Expand-Archive $zip "$env:RUNNER_TEMP/compiler"
-          $compiler = "$env:RUNNER_TEMP/compiler/nsis-3.11/makensis.exe"
+          # Windows Server 2022 runners include NSIS via their managed toolset.
+          $compiler = (Get-Command makensis.exe -CommandType Application -ErrorAction Stop).Source
+          & $compiler /VERSION
+          if ($LASTEXITCODE) { throw 'NSIS unavailable' }
           ./desktop/installer/smoke.ps1 -MakeNsis $compiler
           ./desktop/installer/package.ps1 -MakeNsis $compiler
       - uses: actions/upload-artifact@v4
