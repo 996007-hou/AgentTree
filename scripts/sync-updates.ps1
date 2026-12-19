@@ -3,9 +3,16 @@ param([switch]$CheckOnly, [switch]$PublishNow)
 $ErrorActionPreference = 'Stop'
 
 function Invoke-ProjectGit {
-    $output = & git -c http.version=HTTP/1.1 @args
-    if ($LASTEXITCODE -ne 0) { throw "git $($args[0]) failed" }
-    return $output
+    $attempts = if ($args[0] -in 'fetch','push','ls-remote') { 3 } else { 1 }
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+        $output = & git -c http.version=HTTP/1.1 @args
+        if ($LASTEXITCODE -eq 0) { return $output }
+        if ($attempt -lt $attempts) {
+            Write-Warning "git $($args[0]) failed (attempt $attempt/$attempts); retrying"
+            Start-Sleep -Seconds (2 * $attempt)
+        }
+    }
+    throw "git $($args[0]) failed after $attempts attempt(s)"
 }
 function Get-DesktopVersion([string]$Revision) {
     $json = (Invoke-ProjectGit show "${Revision}:desktop/tauri.conf.json") -join [Environment]::NewLine
