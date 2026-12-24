@@ -11,6 +11,38 @@ use std::{
 fn directory(root: &Path) -> PathBuf {
     root.join("backups")
 }
+
+// Retain three copies per automatic category after a new backup is verified.
+// Manual backups and a queued restore source are exempt.
+fn prune_automatic(root: &Path, kind: &str) {
+    if !matches!(kind, "upgrade" | "before-restore") {
+        return;
+    }
+    let dir = directory(root);
+    let protected = fs::read_to_string(root.join("restore.pending")).ok();
+    let suffix = format!("-{kind}.sqlite");
+    let mut backups: Vec<_> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let stamp = name.strip_prefix("AgentTree-")?.strip_suffix(&suffix)?;
+            if !entry.file_type().ok()?.is_file()
+                || chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%S%9f").is_err()
+            {
+                return None;
+            }
+            Some(name)
+        })
+        .collect();
+    backups.sort_unstable_by(|a, b| b.cmp(a));
+    for name in backups.into_iter().skip(3) {
+        if protected.as_deref() != Some(&name) {
+            let _ = fs::remove_file(dir.join(name));
+        }
+    }
+}
 fn valid_name(name: &str) -> bool {
     name.starts_with("AgentTree-")
         && name.ends_with(".sqlite")
@@ -57,6 +89,7 @@ fn create(root: &Path, kind: &str) -> Result<Option<String>> {
         let _ = fs::remove_file(&temp);
     }
     result?;
+    prune_automatic(root, kind);
     Ok(Some(name))
 }
 pub fn before_upgrade(version: &str) -> Result<()> {
@@ -170,6 +203,26 @@ pub fn acknowledge(db: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retention_preserves_manual_and_pending_backups() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = directory(root.path());
+        fs::create_dir(&dir)?;
+        let path = |day, kind| format!("AgentTree-202601{day:02}T010000123456789-{kind}.sqlite");
+        for day in 1..=5 {
+            fs::write(dir.join(path(day, "upgrade")), [])?;
+        }
+        fs::write(dir.join(path(1, "manual")), [])?;
+        fs::write(root.path().join("restore.pending"), path(1, "upgrade"))?;
+        prune_automatic(root.path(), "upgrade");
+        assert!(dir.join(path(1, "upgrade")).exists());
+        assert!(!dir.join(path(2, "upgrade")).exists());
+        for day in 3..=5 {
+            assert!(dir.join(path(day, "upgrade")).exists());
+        }
+        assert!(dir.join(path(1, "manual")).exists());
+        Ok(())
+    }
     #[test]
     fn snapshot_preserves_committed_wal_and_ui() -> Result<()> {
         let temp = tempfile::tempdir()?;

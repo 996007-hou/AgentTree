@@ -274,6 +274,9 @@ pub fn install(app: &mut tauri::App) -> Result<()> {
     thread::spawn(discover);
     thread::spawn(|| {
         loop {
+            if let Err(e) = index().and_then(|mut db| super::sample_disk_trend(&mut db)) {
+                eprintln!("无法记录磁盘容量 {e}");
+            }
             if let Err(e) = index().and_then(|mut db| agenttree::pressure::sample(&mut db)) {
                 eprintln!("无法记录占用快照 {e}");
             }

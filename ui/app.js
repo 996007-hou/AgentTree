@@ -29,7 +29,9 @@ let stack = [home],
   seq = 0;
 let globalStats = null;
 const scopedStats = new Map();
+const folderStatsJobs = new Map();
 const folderListings = new Map();
+const folderListingJobs = new Map();
 let refreshing = false;
 let pendingImportRefresh = false;
 const here = () => stack[cursor];
@@ -197,12 +199,7 @@ function parent() {
   else go(home);
 }
 function scopeKey(view = here()) {
-  return JSON.stringify([
-    view.tool,
-    !!view.temporary,
-    view.drive,
-    view.dirs.at(-1) || "",
-  ]);
+  return view.dirs.at(-1)?.toLowerCase() || "";
 }
 function showReadError(error) {
   notice(tr("无法读取，请检查路径、磁盘连接和访问权限。") + error);
@@ -223,13 +220,43 @@ async function showView() {
   tree();
   crumbs();
   render();
-  if (!path || folderListings.has(path)) return;
+  if (current.analysis === "drives") loadDiskTrend();
+  if (!path) return;
+  const key = scopeKey(current);
+  if (!scopedStats.has(key)) {
+    if (!folderStatsJobs.has(key)) {
+      const job = api("folderStats", "", path).then(report => {
+        if (folderStatsJobs.get(key) === job && Array.isArray(report?.items)) scopedStats.set(key, report);
+      });
+      folderStatsJobs.set(key, job);
+      job.finally(() => {
+        if (folderStatsJobs.get(key) === job) folderStatsJobs.delete(key);
+      }).catch(() => {});
+    }
+    const job = folderStatsJobs.get(key);
+    render();
+    job.then(() => {
+      if (id === seq && scopedStats.has(key)) showView();
+    }).catch(error => {
+      if (id === seq) { render(); showReadError(error); }
+    });
+  }
+  if (folderListings.has(path)) return;
   $("#empty").hidden = false;
   $("#empty").textContent = tr("正在读取文件列表…");
   try {
-    const result = await api("browse", "", path);
+    if (!folderListingJobs.has(path)) {
+      const job = api("browse", "", path).then(result => {
+        if (folderListingJobs.get(path) === job) folderListings.set(path, result);
+        return result;
+      });
+      folderListingJobs.set(path, job);
+      job.finally(() => {
+        if (folderListingJobs.get(path) === job) folderListingJobs.delete(path);
+      }).catch(() => {});
+    }
+    const result = await folderListingJobs.get(path);
     if (id !== seq) return;
-    folderListings.set(path, result);
     files = result.items;
     if (result.skipped) notice(result.skipped + tr(" 个项目无法读取"));
     render();
@@ -252,7 +279,6 @@ async function refresh(force = false, afterImport = false) {
   refreshing = true;
   $("#refresh").disabled = true;
   updateSnapshotTime();
-  const view = here();
   let finishProgress;
   try {
     links = await api("list");
@@ -265,24 +291,14 @@ async function refresh(force = false, afterImport = false) {
     const report = await api(force ? "rescan" : "overview");
     globalStats = report;
     if (report.saveFailed) notice(tr("统计已完成，但文件增长起点保存失败，请检查可用空间。"));
-    diskReport = report.diskReport || null;
+    if (report.diskReport && (!diskReport || report.diskReport.at >= diskReport.at)) diskReport = report.diskReport;
     if (force) {
       scopedStats.clear();
+      folderStatsJobs.clear();
       folderListings.clear();
+      folderListingJobs.clear();
     }
     await showView();
-    const scope = view.dirs.at(-1);
-    if (force && !afterImport && scope) {
-      scopedStats.set(
-        scopeKey(view),
-        await api(
-          "rescan",
-          view.temporary ? view.tool + ":temporary" : view.tool,
-          scope,
-        ),
-      );
-      await showView();
-    }
     if (typeof checkStatus === "function") checkStatus().catch(showReadError);
   } catch (error) {
     showReadError(error);
@@ -647,6 +663,8 @@ function updateEmpty(dir, q) {
 }
 function meter(e) {
   const item = measurement(e);
+  if (isDir() && e.usage == null && folderStatsJobs.has(scopeKey()))
+    return tr("<span>统计中…</span>");
   if (e.available === false || e.usage == null || (!e.usage && item?.skipped))
     return "<span>—</span>";
   const pct = stats?.total[metric] ? (100 * e.usage) / stats.total[metric] : 0;

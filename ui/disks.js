@@ -1,4 +1,14 @@
 let diskReport = null;
+let diskTrendRequest;
+function loadDiskTrend() {
+  if (diskTrendRequest) return diskTrendRequest;
+  diskTrendRequest = api("diskTrend").then(report => {
+    if (!report?.rows || (diskReport && report.at <= diskReport.at)) return;
+    diskReport = report;
+    if (here().analysis === "drives" && !document.querySelector("dialog[open]")) renderDisks();
+  }).catch(() => {}).finally(() => { diskTrendRequest = null; });
+  return diskTrendRequest;
+}
 let wholeDiskReport = null, wholeDiskLoaded = false, wholeDiskBusy = false, wholeDiskLoading = false;
 let wholeDiskProgress = "";
 let wholeDiskRange = "last", wholeDiskScope = "", wholeDiskFiles = [], wholeDiskDetailToken = 0;
@@ -148,7 +158,7 @@ async function scanWholeDisk() {
 }
 function diskCurve(row, at) {
   const points = [...row.history, { ms: at, free: row.free }];
-  if (points.length < 2) return tr("<small>等待下一次采样</small>");
+  if (points.length < 2 || at <= points[0].ms) return tr("<small>已读到当前容量，约 1 分钟后再次采样</small>");
   const start = points[0].ms;
   const low = Math.min(...points.map((p) => p.free)),
     high = Math.max(...points.map((p) => p.free));
@@ -284,7 +294,7 @@ function renderDisks() {
 }
 
 function largestDrop(row, at) {
-  const points = [...row.history, {ms: at, free: row.free, workspace: row.workspace,
+  const points = [...row.history, {ms: at, free: row.free, workspace: Object.hasOwn(row, "sampledWorkspace") ? row.sampledWorkspace : row.workspace,
     comparable: !row.incomplete}];
   let worst = null;
   for (let i = 1; i < points.length; i++) {

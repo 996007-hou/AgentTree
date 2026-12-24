@@ -124,7 +124,9 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
             Ok(Value::Null)
         }
         "pressure" => agenttree::pressure::inspect(&db, path),
-        "overview" | "rescan" => {
+        "diskTrend" => sample_disk_trend(&mut db),
+        "folderStats" if path.len() <= 2 => Err("需要已登记目录中的路径".into()),
+        "overview" | "rescan" | "folderStats" => {
             let global = path.is_empty() && tool.is_empty();
             let children = path.len() > 2;
             let paths = if children {
@@ -348,6 +350,13 @@ fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
         }
         _ => Err("不支持的操作".into()),
     }
+}
+
+fn sample_disk_trend(db: &mut rusqlite::Connection) -> Result<Value> {
+    DISKS
+        .lock()
+        .map_err(|_| "无法读取磁盘趋势")?
+        .sample(db, false)
 }
 
 #[tauri::command]

@@ -10,7 +10,7 @@ use std::{
 use windows_sys::Win32::Storage::FileSystem::*;
 
 const DAY: i64 = 86_400_000;
-const BUCKET: i64 = 300_000;
+const BUCKET: i64 = 60_000;
 const FIXED: u32 = 3;
 
 #[cfg(test)]
@@ -65,6 +65,18 @@ mod tests {
         assert!(now[0]["change"].is_null());
         assert_eq!(now[0]["incomplete"], true);
         assert_eq!(now[0]["history"][0]["free"], 40);
+        Ok(())
+    }
+
+    #[test]
+    fn capacity_history_survives_restart_before_workspace_scan() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        Sampler::default().record_mode(&mut db, DAY, drive("a", 100, 70), false)?;
+        let next = Sampler::default().record_mode(&mut db, DAY + 1, drive("a", 100, 60), false)?;
+        assert_eq!(next[0]["history"][0]["free"], 70);
+        assert!(next[0]["history"][0]["workspace"].is_null());
+        assert!(next[0]["workspace"].is_null());
+        assert!(next[0]["change"].is_null());
         Ok(())
     }
 }
@@ -154,12 +166,14 @@ impl Workspace {
 #[derive(Default)]
 pub struct Sampler {
     work: HashMap<String, Workspace>,
+    has_workspace: bool,
     last: Option<Instant>,
     data: Value,
 }
 
 impl Sampler {
     pub fn update(&mut self, report: &Value) {
+        self.has_workspace = true;
         self.work.clear();
         for item in report["items"].as_array().into_iter().flatten() {
             let Some(path) = item["path"].as_str() else {
@@ -189,14 +203,25 @@ impl Sampler {
         }
         let (readings, failed) = fixed_drives()?;
         let now = chrono::Utc::now().timestamp_millis();
-        let rows = self.record(db, now, readings)?;
-        self.data = json!({"at":now,"rows":rows,"failed":failed});
+        let rows = self.record_mode(db, now, readings, force && self.has_workspace)?;
+        self.data = json!({"at":now,"rows":rows,"failed":failed,"pending":!self.has_workspace});
         self.last = Some(Instant::now());
         Ok(self.data.clone())
     }
 
+    #[cfg(test)]
     fn record(&self, db: &mut Connection, now: i64, readings: Vec<Reading>) -> Result<Vec<Value>> {
-        let tx = db.transaction()?;
+        self.record_mode(db, now, readings, true)
+    }
+
+    fn record_mode(
+        &self,
+        db: &mut Connection,
+        now: i64,
+        readings: Vec<Reading>,
+        fresh_workspace: bool,
+    ) -> Result<Vec<Value>> {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch("CREATE TABLE IF NOT EXISTS drive_samples(
           volume TEXT NOT NULL,bucket INTEGER NOT NULL,ms INTEGER NOT NULL,total INTEGER NOT NULL,
           free INTEGER NOT NULL,workspace INTEGER,scope INTEGER NOT NULL,PRIMARY KEY(volume,bucket));")?;
@@ -212,15 +237,24 @@ impl Sampler {
         {
             let w = self.work.get(&letter).unwrap_or(&empty);
             let scope = w.scope();
-            let bytes = (!w.incomplete).then_some(w.bytes);
+            let bytes = (fresh_workspace && !w.incomplete).then_some(w.bytes);
             let mut history = vec![];
             let mut same = true;
             if let Some(id) = volume {
                 tx.execute(
                     "INSERT OR IGNORE INTO drive_samples VALUES(?,?,?,?,?,?,?)",
-                    params![id, now.div_euclid(BUCKET), now, total, free, bytes, scope],
+                    params![
+                        id,
+                        (now / BUCKET) * BUCKET + i64::from(fresh_workspace),
+                        now,
+                        total,
+                        free,
+                        bytes,
+                        scope
+                    ],
                 )?;
-                let mut stmt=tx.prepare("SELECT ms,total,free,workspace,scope FROM drive_samples WHERE volume=? AND ms<? ORDER BY bucket")?;
+                // Older versions used a bucket number instead of an epoch bucket.
+                let mut stmt=tx.prepare("SELECT ms,total,free,workspace,scope FROM drive_samples WHERE volume=? AND ms<? ORDER BY ms")?;
                 let mut rows = stmt.query(params![id, now])?;
                 while let Some(r) = rows.next()? {
                     if r.get::<_, i64>(1)? != total {
@@ -228,16 +262,23 @@ impl Sampler {
                         same = true;
                         continue;
                     }
-                    let comparable = r.get::<_, i64>(4)? == scope;
-                    same &= comparable;
-                    history.push(json!({"comparable":comparable,"ms":r.get::<_,i64>(0)?,"free":r.get::<_,i64>(2)?,"workspace":r.get::<_,Option<i64>>(3)?}));
+                    let prior = r.get::<_, Option<i64>>(3)?;
+                    let comparable = prior.is_some() && r.get::<_, i64>(4)? == scope;
+                    same &= prior.is_none() || comparable;
+                    history.push(json!({"comparable":comparable,"ms":r.get::<_,i64>(0)?,"free":r.get::<_,i64>(2)?,"workspace":prior}));
                 }
             }
             let change = history
-                .first()
-                .and_then(|p| Some(bytes? - p["workspace"].as_i64()?))
+                .iter()
+                .find(|p| p["comparable"] == true)
+                .and_then(|p| {
+                    Some(
+                        (self.has_workspace && !w.incomplete).then_some(w.bytes)?
+                            - p["workspace"].as_i64()?,
+                    )
+                })
                 .filter(|_| same);
-            result.push(json!({"letter":letter,"total":total,"free":free,"workspace":w.bytes,"count":w.paths.len(),"incomplete":w.incomplete,"change":change,"history":history}));
+            result.push(json!({"letter":letter,"total":total,"free":free,"workspace":self.has_workspace.then_some(w.bytes),"sampledWorkspace":bytes,"count":w.paths.len(),"incomplete":w.incomplete,"change":change,"history":history}));
         }
         tx.commit()?;
         Ok(result)

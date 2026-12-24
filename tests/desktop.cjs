@@ -83,6 +83,13 @@ const { chromium } = require("playwright-core"),
             }
             return {
               list: rows,
+              browse: {items:[{path:path+"\\demo.bin",name:"demo.bin",bytes:100,dir:false}],skipped:0},
+              folderStats: {items:[{path:path+"\\demo.bin",size:sz(128),exclusive:sz(128),skipped:0}],total:sz(128),count:1,shared:sz(0)},
+              pressure: {enabled:true,series:[
+                {ms:now-60000,drive:{total:1000,free:200,files:{}},memory:null,apps:[]},
+                {ms:now,drive:{total:1000,free:100,files:{"pagefile.sys":{bytes:200,time:now}}},
+                  memory:{available:400,physical:800,commit:700,limit:900},apps:[{name:"Demo.exe",bytes:100,count:2}]},
+              ]},
               status: { automatic: true, discoveryRevision: window.discoveryRevision },
               progress: { done: 1, total: 3, paths: ["C:\\Alpha"], files: 600 },
               preview: {
@@ -242,6 +249,14 @@ const { chromium } = require("playwright-core"),
     await p.locator(".timeline button").last().click();
     assert.match(await p.innerText("#detail"), /Chat/);
     await nav("磁盘总览");
+    await p.waitForSelector(".driveTrend svg");
+    await p.locator(".inspectDrive").first().click();
+    await p.waitForSelector("#pressureChart svg");
+    assert.equal(await p.locator("#pressureSample [role=meter]").count(), 3);
+    assert.match(await p.innerText("#pressureSample"), /Demo\.exe/);
+    await p.selectOption("#pressureTime", "0");
+    assert.equal(await p.locator("#pressureSample [role=meter]").count(), 1);
+    await p.click("#pressureClose");
     assert.match(await p.innerText(".driveChanges"), /差额 \+70 B/);
     await p.click(".driveChanges button");
     await nav("全盘增长检测");
@@ -321,6 +336,13 @@ const { chromium } = require("playwright-core"),
     await p.waitForSelector("#refresh:enabled");
     await nav("收藏夹");
     assert.equal(await total(), "60 B");
+    await p.locator(".row").first().dblclick();
+    await p.waitForFunction(() => document.querySelector("#rows").innerText.includes("128 B"));
+    const folderRequests = await p.evaluate(() => ops.filter(x => x === "folderStats").length);
+    await p.click("#up");
+    await p.locator(".row").first().dblclick();
+    await p.waitForFunction(() => document.querySelector("#rows").innerText.includes("128 B"));
+    assert.equal(await p.evaluate(() => ops.filter(x => x === "folderStats").length), folderRequests);
     await p.evaluate(() => localStorage.setItem("language", "en"));
     await p.reload();
     await p.waitForSelector("#refresh:enabled");

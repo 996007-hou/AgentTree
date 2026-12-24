@@ -1,5 +1,5 @@
 #pressureView {
-  width: min(700px, 90vw);
+  width: min(760px, 92vw);
 }
 .pressureHead {
   display: flex;
@@ -10,10 +10,169 @@
   margin-right: auto;
 }
 #pressureBody {
-  max-height: 65vh;
+  max-height: 70vh;
   overflow: auto;
 }
-#pressureBody li {
-  padding-block: 3px;
+#pressureBody h3 {
+  margin: 16px 0 8px;
+  font-size: 14px;
+}
+#pressureBody h3 small {
+  margin-left: 6px;
+  font-weight: normal;
+  color: var(--sub);
+}
+.pressurePick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  font-size: 13px;
+  color: var(--sub);
+}
+.pressureNote {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+/* Capacity bars */
+.pressureMeters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px 18px;
+}
+.pressureMeter > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.pressureMeter small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--sub);
   overflow-wrap: anywhere;
+}
+.pressureBar {
+  height: 12px;
+  margin-top: 6px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.pressureBar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.pressureMeter.high > div span {
+  font-weight: 600;
+  color: #ae4700;
+}
+.pressureMeter.high .pressureBar > span {
+  background: #ae4700;
+}
+.dark .pressureMeter.high > div span {
+  color: #ffb581;
+}
+.dark .pressureMeter.high .pressureBar > span {
+  background: #ffb581;
+}
+
+/* Relative bars for processes and system files */
+.pressureList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+#pressureBody .pressureList li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.pressureList li > span:first-child {
+  overflow-wrap: anywhere;
+}
+.pressureRel {
+  grid-column: 1 / -1;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.pressureRel > span {
+  display: block;
+  height: 100%;
+  background: #7597a6;
+}
+.pressureList small {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+/* Sample history */
+#pressureChart svg {
+  display: block;
+  width: 100%;
+  height: 120px;
+  cursor: pointer;
+}
+#pressureChart path {
+  fill: none;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+#pressureChart .grid {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+#pressureChart .mark {
+  stroke: var(--sub);
+  stroke-width: 1;
+}
+#pressureChart .a {
+  stroke: var(--accent);
+}
+#pressureChart .b {
+  stroke: #0d998b;
+  stroke-dasharray: 6 3;
+}
+#pressureChart .c {
+  stroke: #8463ce;
+  stroke-dasharray: 2 3;
+}
+.pressureAxis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--sub);
+}
+.pressureLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  font-size: 12px;
+  color: var(--sub);
+}
+.pressureLegend .swatch {
+  display: inline-block;
+  width: 20px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-top: 2px solid var(--accent);
+}
+.pressureLegend .b .swatch {
+  border-top: 2px dashed #0d998b;
+}
+.pressureLegend .c .swatch {
+  border-top: 2px dotted #8463ce;
 }

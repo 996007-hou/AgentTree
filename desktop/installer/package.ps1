@@ -1,6 +1,7 @@
 param(
     [string]$MakeNsis = "makensis.exe",
-    [switch]$SandboxTest
+    [switch]$SandboxTest,
+    [switch]$ReuseBuild
 )
 $ErrorActionPreference = "Stop"
 $desktop = (Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
@@ -8,8 +9,10 @@ $config = Get-Content -LiteralPath "$desktop\tauri.conf.json" -Raw -Encoding UTF
 $version = $config.version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid product version" }
 $compiler = (Get-Command $MakeNsis -CommandType Application -ErrorAction Stop).Source
-& cargo build --manifest-path "$desktop\Cargo.toml" --release --locked
-if ($LASTEXITCODE) { throw "Cargo build failed" }
+if (!$ReuseBuild) {
+    & cargo build --manifest-path "$desktop\Cargo.toml" --release --locked
+    if ($LASTEXITCODE) { throw "Cargo build failed" }
+}
 $exe = Get-Item -LiteralPath "$desktop\target\release\agenttree-desktop.exe"
 if ($exe.VersionInfo.ProductVersion -ne $version) { throw "Desktop versions disagree" }
 if ((& rustc -vV) -notcontains 'host: x86_64-pc-windows-msvc') { throw "Expected the Windows x64 MSVC toolchain" }

@@ -126,6 +126,7 @@ let discoveryRevision = 0;
 let updatingDiscovery = false;
 async function checkStatus() {
   if (document.hidden) return;
+  if (here().analysis === "drives" && Date.now() - (diskReport?.at || 0) >= 30000) loadDiskTrend();
   const status = await api("status");
   if (globalStats && status.automatic && status.discoveryRevision > discoveryRevision &&
       !refreshing && !updatingDiscovery) {

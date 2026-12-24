@@ -46,6 +46,7 @@ pub fn index() -> Result<Connection> {
     let root = data_root()?;
     std::fs::create_dir_all(&root)?;
     let c = Connection::open(root.join("index.sqlite"))?;
+    c.busy_timeout(Duration::from_secs(2))?;
     init(&c)?;
     Ok(c)
 }
