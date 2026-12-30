@@ -1,5 +1,14 @@
 // Translate UI literals before inserting filenames, session titles or Git output.
 const englishLabels = {
+  "采样时间（终点）": "Sample time (end)",
+  "自选起点": "Custom start",
+  "比较起点": "Compare from",
+  "复制排查报告": "Copy diagnostics",
+  "请手动复制下方报告": "Select and copy the report below",
+  "无法匹配事件起点，请选择更早的采样。": "No matching start. Choose an earlier sample.",
+  "已匹配最接近事件两端的采样，以显示时间为准。": "Nearest samples selected for both endpoints. Check the times shown.",
+  "仅比较两端实际占用，无法据此确定写入程序。": "Allocation changes alone cannot identify the writer.",
+  "其他文件": "Other files",
   "变化排查": "Investigate changes",
   "与上次采样比较": "Previous sample",
   "与近 10 分钟可用空间最高点比较": "Peak free space in the last 10 minutes",

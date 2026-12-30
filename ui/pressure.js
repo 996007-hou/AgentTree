@@ -100,7 +100,7 @@ function renderPressureSample(series, index) {
 
 // Plots only recorded samples. Missing memory readings break the line instead of
 // being drawn as zero.
-function pressureChart(series, selected, choose) {
+function pressureChart(series, selected, choose, fromMs) {
   const box = $("#pressureChart");
   if (series.length < 2) {
     box.hidden = true;
@@ -133,6 +133,8 @@ function pressureChart(series, selected, choose) {
   box.innerHTML = "<h3>" + tr("占用历史") + " <small>" + series.length + tr(" 次采样") + " · " +
     tr("纵轴为 0–100%") + "</small></h3>" +
     '<svg viewBox="0 0 400 120" preserveAspectRatio="none" role="img" aria-label="' + esc(label) + '">' +
+    (fromMs == null ? "" : '<rect x="' + x(fromMs) + '" width="' +
+      Math.max(0, Number(x(series[selected].ms))-Number(x(fromMs))) + '" height="120" fill="var(--accent)" opacity=".12"/>') +
     '<path class="grid" d="M0 8H400 M0 62H400 M0 116H400"/>' + paths +
     '<path class="mark" d="M' + x(series[selected].ms) + ' 0V120"/></svg>' +
     '<div class="pressureAxis"><span>' + esc(stamp(start)) + "</span><span>" + esc(stamp(end)) + "</span></div>" +
@@ -151,7 +153,7 @@ function pressureChart(series, selected, choose) {
   };
 }
 
-async function refreshPressure(targetMs) {
+async function refreshPressure(targetMs, startMs) {
   const request = ++pressureRequest;
   const body = $("#pressureBody");
   $("#pressureRefresh").disabled = true;
@@ -161,10 +163,13 @@ async function refreshPressure(targetMs) {
     const { enabled, series } = await api("pressure", "", pressureDrive);
     if (!pressureDialog.open || request !== pressureRequest) return;
     body.innerHTML = tr('<p id="pressureHistoryNote"></p><section id="pressureChart" hidden></section>' +
-      '<label class="pressurePick">采样时间 <select id="pressureTime"></select></label>' +
+      '<label class="pressurePick">采样时间（终点） <select id="pressureTime"></select></label>' +
       '<section id="comparison"><label class="pressurePick">变化排查 <select id="pressureRange">' +
       '<option value="previous">与上次采样比较</option><option value="peak">与近 10 分钟可用空间最高点比较</option>' +
-      '</select></label><div id="pressureDelta" aria-live="polite"></div></section><div id="pressureSample"></div>');
+      '<option value="custom">自选起点</option></select></label>' +
+      '<label class="pressurePick" id="pressureFromLabel" hidden>比较起点 <select id="pressureFrom"></select></label>' +
+      '<div id="pressureDelta" aria-live="polite"></div><button id="copyPressure">复制排查报告</button>' +
+      '<div id="copyPressureStatus" role="status"></div></section><div id="pressureSample"></div>');
     $("#pressureHistoryNote").textContent = !enabled
       ? tr("当前仅显示实时用量，可在设置中开启 24 小时记录。")
       : series.length < 2
@@ -177,31 +182,53 @@ async function refreshPressure(targetMs) {
       });
     }
     $("#comparison").hidden = series.length < 2;
-    const range = $("#pressureRange");
-    range.value = Number.isFinite(targetMs) ? "previous" : "peak";
-    const picker = $("#pressureTime");
-    range.onchange = () => renderComparison(series,picker.selectedIndex);
+    const range = $("#pressureRange"), from = $("#pressureFrom"), picker = $("#pressureTime");
+    const note = $("#pressureHistoryNote"), originalNote = note.textContent;
+    range.value = "peak";
     for (const [index, sample] of series.entries()) {
-      picker.add(new Option(stamp(sample.ms) + (index === series.length - 1 ? tr(" · 当前") : ""), index));
+      const label = stamp(sample.ms);
+      picker.add(new Option(label + (index === series.length - 1 ? tr(" · 当前") : ""), index));
+      if (index < series.length - 1) from.add(new Option(label, index));
     }
     picker.disabled = series.length < 2;
-    const choose = (index) => {
+    const update = () => {
+      const index = picker.selectedIndex;
+      const manual = range.value === "custom";
+      $("#pressureFromLabel").hidden = !manual;
+      if (manual) {
+        for (const opt of from.options) opt.disabled = opt.index >= index;
+      }
+      const report = pressureComparison(series, index, range.value === "peak", manual ? from.selectedIndex : null);
+      pressureChart(series, index, choose, report?.start);
+      renderComparison(report);
+    };
+    const choose = (index, initial = false) => {
+      if (!initial && enabled) note.textContent = originalNote;
       picker.selectedIndex = index;
-      renderComparison(series,index);
-      pressureChart(series, index, choose);
+      if (!initial && range.value === "custom" && from.selectedIndex >= index) from.selectedIndex = -1;
+      update();
       renderPressureSample(series, index);
     };
+    range.onchange = () => {
+      note.textContent = originalNote;
+      if (range.value === "custom") from.selectedIndex = picker.selectedIndex - 1;
+      update();
+    };
+    from.onchange = () => { note.textContent = originalNote; update(); };
     picker.onchange = () => choose(picker.selectedIndex);
     let selected = series.length - 1;
+    from.selectedIndex = selected - 1;
     if (enabled && Number.isFinite(targetMs)) {
-      for (let i = 0; i < series.length; i++)
-        if (Math.abs(series[i].ms - targetMs) < Math.abs(series[selected].ms - targetMs)) selected = i;
-      if (Math.abs(series[selected].ms - targetMs) > 90000) {
-        selected = series.length - 1;
-        $("#pressureHistoryNote").textContent = tr("该时间附近没有采样，现显示当前用量。");
-      } else $("#pressureHistoryNote").textContent = tr("已定位到最接近所选时间的采样。");
+      const end = nearestReading(series,targetMs);
+      const start = nearestReading(series,startMs);
+      if (end >= 0) selected = end;
+      range.value = "custom";
+      from.selectedIndex = start >= 0 && start < end ? start : -1;
+      note.textContent = end < 0 ? tr("该时间附近没有采样，现显示当前用量。") :
+        from.selectedIndex < 0 ? tr("无法匹配事件起点，请选择更早的采样。") :
+        tr("已匹配最接近事件两端的采样，以显示时间为准。");
     }
-    choose(selected);
+    choose(selected, true);
   } catch (error) {
     if (request === pressureRequest) body.textContent = tr("读取失败。") + error;
   } finally {
@@ -212,26 +239,28 @@ async function refreshPressure(targetMs) {
   }
 }
 
-function openPressure(letter, targetMs) {
+function openPressure(letter, targetMs, startMs) {
   countFeature("pressure");
   pressureDrive = letter;
   $("#pressureTitle").textContent = letter + tr(" 盘占用排查");
   if (!pressureDialog.open) pressureDialog.showModal();
-  refreshPressure(targetMs);
+  refreshPressure(targetMs, startMs);
 }
 $("#pressureRefresh").onclick = refreshPressure;
 $("#pressureClose").onclick = () => pressureDialog.close();
 
 // Compare only readings from the same volume and only allocation sizes.
 // Logical lengths, process memory and project estimates are never added here.
-function pressureComparison(series, index, peak = false) {
+function pressureComparison(series, index, peak = false, custom = null) {
   const end = series[index];
   if (!end || !index) return null;
-  let first = index - 1;
+  let first = custom ?? index - 1;
+  if (!Number.isInteger(first) || first < 0 || first >= index) return null;
   const matches = s => s.drive.id === end.drive.id && s.drive.total === end.drive.total &&
     Number.isFinite(s.drive.free) && s.ms < end.ms;
   if (!matches(series[first]) || !Number.isFinite(end.drive.free)) return null;
-  if (peak) {
+  if (custom !== null && !series.slice(first,index).every(matches)) return null;
+  if (peak && custom === null) {
     if (end.ms - series[first].ms > 600000) return null;
     for (let i = first - 1; i >= 0; --i) {
       if (!matches(series[i]) || end.ms - series[i].ms > 600000) break;
@@ -258,10 +287,54 @@ function pressureComparison(series, index, peak = false) {
   return {start:start.ms, end:end.ms, used, changes, unknown, sum, remainder:used-sum};
 }
 
-function renderComparison(series, index) {
+function nearestReading(series, ms) {
+  if (!Number.isFinite(ms)) return -1;
+  let found = -1, distance = 90000;
+  series.forEach((s,i) => {
+    const gap = Math.abs(s.ms - ms);
+    if (gap <= distance) { found = i; distance = gap; }
+  });
+  return found;
+}
+
+// Export only known system filenames and aggregate values, never raw samples.
+function comparisonText(letter, report) {
+  const {start,end,used,changes,unknown,sum,remainder} = report;
+  const time = ms => date(ms) + ":" + String(new Date(ms).getSeconds()).padStart(2,"0");
+  const safeLabel = name => name === "%TEMP%" ? tr("临时目录（仅顶层文件）") :
+    ["pagefile.sys","swapfile.sys","hiberfil.sys","memory.dmp"].includes(name) ? name : tr("其他文件");
+  const lines = ["AgentTree · " + letter + " " + tr("变化排查"),
+    time(start) + " → " + time(end), tr("磁盘已用变化 ") + deltaText(used)];
+  if (changes.length) {
+    lines.push(tr("可比项目净变化 ") + deltaText(sum));
+    for (const item of changes) lines.push(safeLabel(item.name) + "  " + deltaText(item.delta));
+    lines.push(tr("其余净变化 ") + deltaText(remainder));
+  } else lines.push(tr("没有两次都读到实际占用的文件。"));
+  if (unknown.length) lines.push(tr("未计入差额计算 ") + unknown.map(safeLabel).join(" · "));
+  lines.push(tr("仅比较两端实际占用，无法据此确定写入程序。"));
+  return lines.join("\n");
+}
+
+function renderComparison(report) {
   const target = $("#pressureDelta");
-  const peak = $("#pressureRange").value === "peak";
-  const report = pressureComparison(series,index,peak);
+  const copy = $("#copyPressure");
+  const feedback = $("#copyPressureStatus");
+  feedback.textContent = "";
+  copy.disabled = !report;
+  copy.onclick = async () => {
+    const text = comparisonText(pressureDrive,report);
+    try {
+      await navigator.clipboard.writeText(text);
+      feedback.textContent = tr("已复制到剪贴板");
+    } catch {
+      feedback.textContent = tr("请手动复制下方报告");
+      const field = document.createElement("textarea");
+      field.readOnly = true;
+      field.value = text;
+      feedback.append(field);
+      field.select();
+    }
+  };
   if (!report) {
     target.textContent = tr("此时段缺少两次可比较的占用采样。");
     return;

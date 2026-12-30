@@ -188,3 +188,15 @@
 .deltaLine strong {text-align:right}
 #pressureDelta small {color:var(--sub)}
 .driveChanges button small {background:var(--active);border-radius:4px;padding:2px 5px}
+
+#pressureFromLabel[hidden] {display:none}
+#pressureView .pressurePick {
+  width:100%; border:0; background:transparent; padding:0; height:auto;
+  display:grid; grid-template-columns:minmax(100px,auto) minmax(0,1fr);
+  margin:7px 0;
+}
+#pressureView .pressurePick select {min-width:0;margin:0;height:32px}
+#pressureView .pressurePick:focus-within {border:0}
+#copyPressure {background:var(--active);font-size:13px}
+#copyPressureStatus {font-size:13px;color:var(--sub)}
+#copyPressureStatus textarea {display:block;width:100%;min-height:140px}

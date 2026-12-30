@@ -68,7 +68,7 @@ const { chromium } = require("playwright-core"),
               free: 100,
               workspace: 160,
               history: [
-                { ms: now - 5000, free: 200, workspace: 130, comparable: true },
+                { ms: now - 60000, free: 200, workspace: 130, comparable: true },
               ],
               change: 30,
             },
@@ -88,6 +88,7 @@ const { chromium } = require("playwright-core"),
               browse: {items:[{path:path+"\\demo.bin",name:"demo.bin",bytes:100,dir:false}],skipped:0},
               folderStats: {items:[{path:path+"\\demo.bin",size:sz(128),exclusive:sz(128),skipped:0}],total:sz(128),count:1,shared:sz(0)},
               pressure: {enabled:true,series:[
+                {ms:now-120000,drive:{total:1000,free:350,files:{"pagefile.sys":{bytes:90,disk:100,time:now-120000}}},memory:null,apps:[]},
                 {ms:now-60000,drive:{total:1000,free:200,files:{"pagefile.sys":{bytes:100,disk:110,time:now-60000}}},memory:null,apps:[]},
                 {ms:now,drive:{total:1000,free:100,files:{"pagefile.sys":{bytes:200,disk:190,time:now}}},
                   memory:{available:400,physical:800,commit:700,limit:900},apps:[{name:"Demo.exe",bytes:100,count:2}]},
@@ -275,6 +276,25 @@ const { chromium } = require("playwright-core"),
     assert.match(await p.innerText("#pressureSample"), /相比上次采样.*[+]100 B/);
     assert.match(await p.innerText("#pressureDelta"), /其余净变化 [+]20 B/);
     assert.match(await p.innerText(".deltaLine"), /[+]80 B/);
+    assert.equal(await p.inputValue("#pressureFrom"),"1");
+    for (const selector of ["#pressureTime","#pressureFrom","#pressureRange"])
+      assert.ok((await p.locator(selector).boundingBox()).width >= 220);
+    await p.selectOption("#pressureFrom","0");
+    assert.match(await p.innerText("#pressureDelta"), /磁盘已用变化 [+]250 B/);
+    assert.equal(await p.locator("#pressureChart rect").count(),1);
+    await p.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+      configurable:true, value:{writeText:async text => {window.copied=text;}}
+    }));
+    await p.click("#copyPressure");
+    const reportText = await p.evaluate(() => window.copied);
+    assert.match(reportText,/pagefile[.]sys  [+]90 B/);
+    assert.doesNotMatch(reportText,/Demo[.]exe|Alpha/);
+    await p.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("blocked"); }; });
+    await p.click("#copyPressure");
+    assert.equal(await p.inputValue("#copyPressureStatus textarea"),reportText);
+    await p.evaluate(() => { delete navigator.clipboard; });
+    await p.selectOption("#pressureTime","0");
+    assert.ok(await p.isDisabled("#copyPressure"));
     await p.click("#pressureClose");
     await p.evaluate(async () => { window.testDrop = null; await checkStatus(); });
     assert.ok(await p.isHidden("#dropAlert"));

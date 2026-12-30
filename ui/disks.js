@@ -349,7 +349,7 @@ function driveChanges(el, row, at) {
   } else if (worst) {
     box.append(tr(" · 暂无可对比的增长文件"));
   }
-  if (worst) button(box,tr("排查最大下降时段"),() => openPressure(row.letter,worst.end));
+  if (worst) button(box,tr("排查最大下降时段"),() => openPressure(row.letter,worst.end,worst.start));
   el.append(box);
 }
 
@@ -417,7 +417,7 @@ function renderTimeline(area, rows, at) {
       bar.style.width = Math.max(1, Math.abs(e.free)/peak*100) + "%";
       change.append(bar);
       line.append(text, change);
-      button(line, tr("占用排查"), () => openPressure(e.letter, e.end), "inspectDrive");
+      button(line, tr("占用排查"), () => openPressure(e.letter, e.end, e.start), "inspectDrive");
       list.append(line);
     }
     more.hidden = shown.length >= events.length;

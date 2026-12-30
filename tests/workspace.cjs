@@ -70,3 +70,15 @@ test("growth hints use directory components only", () => {
   assert.equal(context.growthKind("C:/demo/node_modules/app/build/a"), "项目依赖");
   assert.equal(context.growthKind("C:/demo/rebuild/target"), "");
 });
+
+test("custom interval rejects reversed, missing and cross-volume readings", () => {
+  const rows=[1,2,3].map(n=>({ms:n*60000,drive:{id:"same",total:1000,free:600-10*n}}));
+  assert.equal(context.nearestReading(rows,58000),0);
+  assert.equal(context.nearestReading(rows,300000),-1);
+  assert.equal(context.pressureComparison(rows,2,false,0).used,20);
+  assert.equal(context.pressureComparison(rows,1,false,1),null);
+  assert.equal(context.pressureComparison(rows,1,false,2),null);
+  assert.equal(context.pressureComparison(rows,2,false,-1),null);
+  rows[1].drive.id="other";
+  assert.equal(context.pressureComparison(rows,2,false,0),null);
+});
