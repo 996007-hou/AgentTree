@@ -22,13 +22,12 @@ impl Size {
 
 // Classification is a path hint only. Check entire directory names, never the filename.
 fn growth_kind(path: &Path) -> &'static str {
+    folder_kind(path.parent().unwrap_or(Path::new("")))
+}
+
+pub(super) fn folder_kind(dir: &Path) -> &'static str {
     let mut kind = "other";
-    for component in path
-        .parent()
-        .into_iter()
-        .flat_map(Path::iter)
-        .filter_map(|p| p.to_str())
-    {
+    for component in dir.iter().filter_map(|p| p.to_str()) {
         if component.eq_ignore_ascii_case("node_modules") {
             return "dependencies";
         }

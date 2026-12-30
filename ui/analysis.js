@@ -270,6 +270,10 @@ function drawMap() {
       bytes: all.slice(11).reduce((s, e) => s + e.exclusive[metric], 0),
       color: "#647487",
     });
+  paintMap(map,parts);
+}
+
+function paintMap(map,parts) {
   if (!parts.length) {
     map.textContent = tr("当前没有可计量的文件");
     return;
@@ -284,10 +288,10 @@ function drawMap() {
           esc(item.label) +
           "</span>" +
           (h > 22 ? size(item.bytes) : ""),
-        item.path ? () => drill(item.path) : null,
+        item.action || (item.path ? () => drill(item.path) : null),
       );
-      b.disabled = !item.path;
-      b.title = (item.path || item.label) + " · " + size(item.bytes);
+      b.disabled = !item.path && !item.action;
+      b.title = item.tip || (item.path || item.label) + " · " + size(item.bytes);
       Object.assign(b.style, {
         left: x + "%",
         top: y + "%",

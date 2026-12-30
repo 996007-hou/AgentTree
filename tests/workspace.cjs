@@ -9,7 +9,7 @@ const context = vm.createContext({
   document: { querySelector: () => ({}) },
   localStorage: { getItem: () => null },
 });
-for (const file of ["workspace.js", "disks.js", "pressure.js"]) {
+for (const file of ["workspace.js", "disks.js", "pressure.js", "health.js"]) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../ui", file), "utf8"), context);
 }
 
@@ -83,4 +83,25 @@ test("custom interval rejects reversed, missing and cross-volume readings", () =
   assert.equal(context.pressureComparison(rows,2,false,-1),null);
   rows[1].drive.id="other";
   assert.equal(context.pressureComparison(rows,2,false,0),null);
+});
+
+test("project checkup uses latest association, exact thresholds and complete scans", () => {
+  const mb=1048576, day=86400000, now=100*day;
+  const item={path:"C:/Demo",size:{disk:1024*mb},profile:{cache:{disk:200*mb},build:{disk:312*mb}}};
+  const old={path:"c:/demo",tool:"A",name:"Demo",time:now-30*day};
+  const recent={...old,tool:"B",time:now-day,temporary:true};
+  const check = (...links) => context.projectChecks([item],links,now)[0];
+  assert.equal(check(recent),undefined);
+  assert.equal(check(old).heavy,true);
+  assert.equal(check(old).stale,true);
+  assert.equal(check({...old,time:0}).stale,false);
+  assert.equal(check(old,recent).stale,false);
+  assert.equal(check(old,recent).tools.length,2);
+  assert.equal(check(old,recent).review,512*mb);
+  item.skipped=1;
+  assert.equal(check(old).heavy,false);
+  item.links=1;
+  assert.equal(check(old).heavy,true);
+  item.size.disk++;
+  assert.equal(check(old).heavy,false);
 });

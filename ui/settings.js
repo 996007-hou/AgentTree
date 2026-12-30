@@ -191,7 +191,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 const features = {
-  dashboard: tr("首页"), home: tr("全部工作目录"), scope: tr("工具与盘符"), folder: tr("文件夹"), drives: tr("磁盘总览"),
+  health: tr("项目空间体检"), dashboard: tr("首页"), home: tr("全部工作目录"), scope: tr("工具与盘符"), folder: tr("文件夹"), drives: tr("磁盘总览"),
   analysis: tr("空间分析"), recent: tr("最近工作"), favorites: tr("收藏夹"), history: tr("导入预览"),
   add: tr("添加目录"), ai: tr("让 AI 登记"), git: "Git", settings: tr("设置与帮助"), pressure: tr("占用排查"),
 };

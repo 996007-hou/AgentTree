@@ -36,6 +36,10 @@ const { chromium } = require("playwright-core"),
           count: 2,
           skipped: 0,
           unwatched: false,
+          profile: {
+            source:{disk:20,count:1,largest:20,path:r.path+"\\entry.ts"},
+            build:{disk:40,count:1,largest:40,path:r.path+"\\build\\demo.bin"},
+          },
           size: sz(60),
           exclusive: sz(50),
         })),
@@ -332,6 +336,21 @@ const { chromium } = require("playwright-core"),
     await p.waitForFunction(() => document.querySelector("#analysis").innerText.includes("large.bin"));
     await p.getByRole("button", {name:"返回全盘"}).click();
     await p.waitForFunction(() => !document.querySelector(".wholeDiskControls select").disabled);
+    await nav("项目空间体检");
+    assert.equal(await p.locator(".healthList button").count(),2);
+    assert.equal(await p.locator("#treemap button").count(),2);
+    assert.match(await p.innerText(".healthTotals"), /40 B/);
+    await p.locator(".healthList button").last().click();
+    assert.match(await p.innerText(".healthHeader"),/Beta/);
+    const locateBefore = await p.evaluate(() => ops.filter(op => op==="locate").length);
+    await p.locator(".healthLegend button").first().click();
+    assert.equal(await p.evaluate(() => ops.filter(op => op==="locate").length),locateBefore+1);
+    await p.fill("#search","Codex");
+    assert.equal(await p.locator(".healthList button").count(),1);
+    await p.fill("#search","");
+    await p.locator(".healthFilters button").last().click();
+    assert.match(await p.innerText(".healthBody"),/暂无匹配项目/);
+    await p.locator(".healthFilters button").first().click();
     await nav("空间分析");
     assert.equal(
       await p.evaluate(
@@ -413,6 +432,7 @@ const { chromium } = require("playwright-core"),
     await p.waitForSelector("#refresh:enabled");
     for (const name of [
       "Home",
+      "Project checkup",
       "All folders",
       "Recent",
       "Drives",

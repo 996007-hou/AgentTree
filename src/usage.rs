@@ -188,8 +188,49 @@ impl Largest {
     }
 }
 
+// Keep only one representative path per category, in memory for the current scan.
+#[derive(Default)]
+struct Category {
+    disk: u64,
+    count: usize,
+    largest: u64,
+    path: PathBuf,
+}
+impl Category {
+    fn add(&mut self, path: &Path, disk: u64) {
+        self.disk += disk;
+        self.count += 1;
+        if self.count == 1 || disk > self.largest {
+            self.largest = disk;
+            self.path = path.to_owned();
+        }
+    }
+}
+
+fn project_kind(folder: &'static str, path: &Path) -> &'static str {
+    if folder != "other" {
+        return folder;
+    }
+    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+        return "other";
+    };
+    if [
+        "rs", "js", "jsx", "ts", "tsx", "py", "c", "h", "cpp", "hpp", "cs", "java", "go", "swift",
+        "kt", "html", "css", "vue", "rb", "php", "ps1", "sh", "sql", "dart", "lua", "svelte",
+        "scala",
+    ]
+    .iter()
+    .any(|s| ext.eq_ignore_ascii_case(s))
+    {
+        "source"
+    } else {
+        "other"
+    }
+}
+
 #[derive(Default)]
 struct Group {
+    categories: HashMap<&'static str, Category>,
     gains: Gains,
     files: HashMap<Identity, Size>,
     skipped: usize,
@@ -198,11 +239,25 @@ struct Group {
     logical: Largest,
 }
 impl Group {
-    fn record(&mut self, p: &Path, id: Identity, size: Size, base: Option<&Baseline>) {
+    fn record(
+        &mut self,
+        p: &Path,
+        id: Identity,
+        size: Size,
+        base: Option<&Baseline>,
+        folder: Option<&'static str>,
+    ) {
         if let Some(base) = base {
             self.gains.record(base, p, id, size);
         }
-        self.files.insert(id, size);
+        if self.files.insert(id, size).is_none()
+            && let Some(folder) = folder
+        {
+            self.categories
+                .entry(project_kind(folder, p))
+                .or_default()
+                .add(p, size.disk);
+        }
         if self.files.len().is_multiple_of(512)
             && let Some(active) = PROGRESS
                 .lock()
@@ -216,12 +271,12 @@ impl Group {
         self.logical.push(size.logical, id, p);
     }
     fn scan(root: &Path) -> Self {
-        Self::walk(root, true, None)
+        Self::walk(root, true, None, false)
     }
-    fn walk(root: &Path, batch_mode: bool, base: Option<&Baseline>) -> Self {
+    fn walk(root: &Path, batch_mode: bool, base: Option<&Baseline>, profile: bool) -> Self {
         let mut group = Self::default();
-        let mut stack = vec![root.to_owned()];
-        while let Some(p) = stack.pop() {
+        let mut stack = vec![(root.to_owned(), None)];
+        while let Some((p, parent_kind)) = stack.pop() {
             let Ok(meta) = fs::symlink_metadata(&p) else {
                 group.skipped += 1;
                 continue;
@@ -232,18 +287,20 @@ impl Group {
                 continue;
             }
             if meta.is_dir() {
+                let folder = profile
+                    .then(|| growth::folder_kind(p.strip_prefix(root).unwrap_or(Path::new(""))));
                 if batch_mode && let Some(entries) = batch::entries(&p) {
                     for e in entries {
                         if e.attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                             group.skipped += 1;
                             group.links += 1;
                         } else if e.attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
-                            stack.push(e.path);
+                            stack.push((e.path, folder));
                         } else if let Some((id, size)) = e.value {
                             if group.files.get(&id).is_some_and(|old| *old != size) {
-                                return Self::walk(root, false, base);
+                                return Self::walk(root, false, base, profile);
                             }
-                            group.record(&e.path, id, size, base);
+                            group.record(&e.path, id, size, base, folder);
                         } else {
                             group.skipped += 1
                         }
@@ -256,12 +313,12 @@ impl Group {
                 };
                 for e in entries {
                     match e {
-                        Ok(child) => stack.push(child.path()),
+                        Ok(child) => stack.push((child.path(), folder)),
                         Err(_) => group.skipped += 1,
                     }
                 }
             } else if let Some((id, size)) = measure(&p) {
-                group.record(&p, id, size, base);
+                group.record(&p, id, size, base, parent_kind);
             } else {
                 group.skipped += 1
             }
@@ -301,7 +358,7 @@ impl Snapshot {
                 Err(_) => skipped += 1,
             }
         } else {
-            groups.push((path.to_owned(), Group::walk(path, true, base)))
+            groups.push((path.to_owned(), Group::walk(path, true, base, true)))
         }
         {
             let mut p = PROGRESS.lock().unwrap();
@@ -441,7 +498,7 @@ impl Cache {
             for source in self.sources.values_mut() {
                 for (path, group) in &mut source.groups {
                     if conflicts.contains(path) {
-                        *group = Group::walk(path, false, self.base.as_ref())
+                        *group = Group::walk(path, false, self.base.as_ref(), !self.children)
                     }
                 }
             }
@@ -528,6 +585,7 @@ impl Cache {
                         group.links,
                         group.files.len(),
                         source.watch.is_none(),
+                        &group.categories,
                     ),
                 );
             }
@@ -552,8 +610,9 @@ impl Cache {
             .into_iter()
             .map(|(paths, (size, count))| json!({"paths":paths,"size":size.value(),"count":count}))
             .collect::<Vec<_>>();
-        let items=rows.into_iter().map(|(p,(size,exclusive,missing,links,count,unwatched))|{
-            json!({"path":p.to_string_lossy(),"size":size.value(),"exclusive":exclusive.value(),"skipped":missing,"links":links,"count":count,"unwatched":unwatched})
+        let items=rows.into_iter().map(|(p,(size,exclusive,missing,links,count,unwatched,categories))|{
+            let profile=categories.iter().map(|(&kind,c)| (kind.to_owned(),json!({"disk":c.disk,"count":c.count,"largest":c.largest,"path":c.path.to_string_lossy()}))).collect::<serde_json::Map<_,_>>();
+            json!({"profile":profile,"path":p.to_string_lossy(),"size":size.value(),"exclusive":exclusive.value(),"skipped":missing,"links":links,"count":count,"unwatched":unwatched})
         }).collect::<Vec<_>>();
         let top = |files: Largest| {
             files

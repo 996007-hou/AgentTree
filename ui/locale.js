@@ -1,5 +1,18 @@
 // Translate UI literals before inserting filenames, session titles or Git output.
 const englishLabels = {
+  " 个项目": " projects",
+  "项目空间体检": "Project checkup",
+  "按磁盘占用排序 · 不含临时工作": "Largest first · temporary work excluded",
+  "源码文件": "Source files",
+  "全部项目": "All projects",
+  "构建与缓存偏高": "High build and cache usage",
+  "长期无会话的大项目": "Large inactive projects",
+  "构建与缓存合计至少 512 MB 且占项目一半时提示。至少 1 GB 且 30 天没有已知 AI 会话的项目单独列出。": "Build and cache flags require at least 512 MB and half the project. Inactive projects have at least 1 GB and no recorded AI session for 30 days.",
+  "暂无匹配项目": "No matching projects",
+  "待核查占用": "Review estimate",
+  "打开项目": "Open project",
+  "定位该类最大文件": "Reveal largest file in this category",
+  "点击色块或分类可定位该类最大文件。待核查占用为构建和缓存的估算上限，可能包含发布文件或共享文件，请勿直接删除。": "Select a tile or category to locate its largest file. The estimate covers builds and caches and may include releases or shared files. Review before deleting.",
   "全部类别": "All categories",
   "仅包含完整可读目录。": "Only fully readable folders included. ",
   "增长类别": "Growth category",

@@ -183,3 +183,37 @@ fn drive_categories_rank_beyond_the_global_top_ten() {
     assert_eq!(categories["cache"]["disk"].as_array().unwrap().len(), 1);
     assert_eq!(categories["dependencies"]["logical"][0]["bytes"], 4096);
 }
+
+#[test]
+fn profile_counts_files_once_relative_to_each_project_on_first_scan() {
+    let d = tempdir().unwrap();
+    let root = d.path().join("target").join("demo");
+    for name in ["src", "node_modules", "build/.cache", "build/out"] {
+        fs::create_dir_all(root.join(name)).unwrap();
+    }
+    for name in [
+        "src/entry.RS",
+        "node_modules/lib.js",
+        "build/.cache/data",
+        "build/out/app.js",
+        "notes.txt",
+    ] {
+        fs::write(root.join(name), [1; 8192]).unwrap();
+    }
+    fs::hard_link(root.join("src/entry.RS"), root.join("src/alias.rs")).unwrap();
+    let r = Cache::tracking()
+        .poll(&[root.clone(), root.join("src")], false, true)
+        .unwrap();
+    let items = r["items"].as_array().unwrap();
+    let row = items.iter().find(|item| item["count"] == 5).unwrap();
+    let profile = &row["profile"];
+    let mut sum = 0;
+    for kind in ["source", "cache", "build", "dependencies", "other"] {
+        assert_eq!(profile[kind]["count"], 1);
+        sum += profile[kind]["disk"].as_u64().unwrap();
+        assert_eq!(profile[kind]["largest"], profile[kind]["disk"]);
+    }
+    assert_eq!(row["size"]["disk"], sum);
+    assert_eq!(r["total"]["disk"], sum);
+    assert_eq!(r["growth"]["added"]["disk"], 0);
+}

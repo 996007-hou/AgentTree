@@ -94,6 +94,8 @@ function tree() {
     () => go({ ...home, analysis: true }),
     v.analysis === true ? "on" : "",
   ).id = "analyze";
+  button(nav, glyph("E9D9") + tr("项目空间体检"), () => go({...home, analysis:"health"}),
+    v.analysis === "health" ? "on" : "");
   button(nav, glyph("E823") + tr("最近工作"), () => go({ ...home, analysis: "recent" }),
     v.analysis === "recent" ? "on" : "");
   button(nav, glyph("E735") + tr("收藏夹<small>") +
@@ -162,7 +164,8 @@ function crumbs() {
   if (v.analysis === "dashboard") add(tr("首页"), v);
   else add(tr("全部工作目录"), home);
   if (v.favorites) add(tr("收藏夹"), { ...home, favorites: true });
-  if (v.analysis === "recent") add(tr("最近工作"), v);
+  if (v.analysis === "health") add(tr("项目空间体检"),v);
+  else if (v.analysis === "recent") add(tr("最近工作"), v);
   else if (v.analysis === "wholeDisk") add(tr("全盘增长检测"), v);
   else if (v.analysis && v.analysis !== "dashboard") add(v.analysis === "drives" ? tr("磁盘总览") : tr("空间分析"), v);
   if (v.tool) add(v.tool, { ...home, tool: v.tool });
@@ -513,7 +516,7 @@ function render() {
   search.placeholder =
     here().analysis === "wholeDisk" ? tr("搜索盘符或目录路径") : here().analysis === "drives"
       ? tr("筛选盘符")
-      : ["recent","dashboard"].includes(here().analysis) ? tr("搜索项目或工具")
+      : ["recent","dashboard","health"].includes(here().analysis) ? tr("搜索项目或工具")
       : analysis
         ? tr("筛选目录和文件排行")
         : tr("搜索当前列表");
@@ -531,6 +534,7 @@ function render() {
     else if (here().analysis === "wholeDisk") renderWholeDisk();
     else if (here().analysis === "recent") renderRecent();
     else if (here().analysis === "dashboard") renderDashboard();
+    else if (here().analysis === "health") renderHealth();
     else renderAnalysis();
     return;
   }
