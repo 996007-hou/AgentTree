@@ -358,6 +358,14 @@
         <pre id="patch"></pre>
       </div>
     </dialog>
+    <dialog id="profileDialog" aria-labelledby="profileTitle">
+      <div class="healthHeader"><h2 id="profileTitle"></h2>
+        <button type="button" id="profileClose">关闭</button>
+      </div>
+      <p id="profileStatus" role="status"></p>
+      <div id="profileBody"></div>
+      <small>按磁盘占用列出前 10 项，点击文件可定位原路径。</small>
+    </dialog>
     <dialog id="pressureView" aria-labelledby="pressureTitle">
       <div class="pressureHead">
         <h2 id="pressureTitle">占用排查</h2>

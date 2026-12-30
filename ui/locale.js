@@ -1,5 +1,13 @@
 // Translate UI literals before inserting filenames, session titles or Git output.
 const englishLabels = {
+  "按磁盘占用列出前 10 项，点击文件可定位原路径。": "Top 10 by disk usage. Select a file to reveal it in Explorer.",
+  "查看分类大文件": "View largest files in category",
+  "榜内占比": "Listed share",
+  "榜外文件": "Other files",
+  "占比": "Share",
+  "统计已改变，请关闭后重新查看。": "The snapshot changed. Close and reopen this view.",
+  "无法定位文件，请检查路径或按 F5 更新。": "File unavailable. Check its path or press F5 to refresh.",
+  "无法读取分类明细，请按 F5 更新统计。": "Category unavailable. Press F5 to refresh.",
   " 个项目": " projects",
   "项目空间体检": "Project checkup",
   "按磁盘占用排序 · 不含临时工作": "Largest first · temporary work excluded",
@@ -12,7 +20,7 @@ const englishLabels = {
   "待核查占用": "Review estimate",
   "打开项目": "Open project",
   "定位该类最大文件": "Reveal largest file in this category",
-  "点击色块或分类可定位该类最大文件。待核查占用为构建和缓存的估算上限，可能包含发布文件或共享文件，请勿直接删除。": "Select a tile or category to locate its largest file. The estimate covers builds and caches and may include releases or shared files. Review before deleting.",
+  "点击色块或分类查看前 10 个大文件，右侧图标定位最大文件。待核查占用为构建和缓存的估算上限，可能包含发布文件或共享文件，请勿直接删除。": "Select a tile or category for the top 10 files. Use the right icon to reveal the largest file. The estimate covers builds and caches and may include releases or shared files. Review before deleting.",
   "全部类别": "All categories",
   "仅包含完整可读目录。": "Only fully readable folders included. ",
   "增长类别": "Growth category",

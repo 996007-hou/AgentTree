@@ -188,22 +188,26 @@ impl Largest {
     }
 }
 
-// Keep only one representative path per category, in memory for the current scan.
+// Keep bounded per-category rankings in memory. Only return individual rows on request.
 #[derive(Default)]
 struct Category {
     disk: u64,
     count: usize,
-    largest: u64,
-    path: PathBuf,
+    top: Largest,
 }
 impl Category {
-    fn add(&mut self, path: &Path, disk: u64) {
+    fn add(&mut self, path: &Path, id: Identity, disk: u64) {
         self.disk += disk;
         self.count += 1;
-        if self.count == 1 || disk > self.largest {
-            self.largest = disk;
-            self.path = path.to_owned();
+        self.top.push(disk, id, path);
+    }
+    fn summary(&self) -> Value {
+        let mut summary = json!({"disk":self.disk,"count":self.count});
+        if let Some((bytes, _, path)) = self.top.0.last() {
+            summary["largest"] = json!(bytes);
+            summary["path"] = json!(path.to_string_lossy());
         }
+        summary
     }
 }
 
@@ -256,7 +260,7 @@ impl Group {
             self.categories
                 .entry(project_kind(folder, p))
                 .or_default()
-                .add(p, size.disk);
+                .add(p, id, size.disk);
         }
         if self.files.len().is_multiple_of(512)
             && let Some(active) = PROGRESS
@@ -389,6 +393,21 @@ impl Cache {
             track: true,
             ..Default::default()
         }
+    }
+    /// Read one category from the current scan without traversing the filesystem.
+    pub fn profile_files(&self, root: &Path, kind: &str) -> Option<Value> {
+        if self.children || !self.track {
+            return None;
+        }
+        let source = self.sources.get(root)?;
+        let (_, group) = source.groups.first()?;
+        let category = group.categories.get(kind)?;
+        let rows=category.top.0.iter().rev().map(|(bytes,id,path)| {
+            json!({"path":path.to_string_lossy(),"disk":bytes,"logical":group.files[id].logical})
+        }).collect::<Vec<_>>();
+        Some(
+            json!({"files":rows,"disk":category.disk,"count":category.count,"incomplete":group.skipped>group.links}),
+        )
     }
     // Top-level paths are already filtered to the active tool and drive.
     pub fn poll(&mut self, paths: &[PathBuf], children: bool, force: bool) -> Option<Value> {
@@ -611,7 +630,7 @@ impl Cache {
             .map(|(paths, (size, count))| json!({"paths":paths,"size":size.value(),"count":count}))
             .collect::<Vec<_>>();
         let items=rows.into_iter().map(|(p,(size,exclusive,missing,links,count,unwatched,categories))|{
-            let profile=categories.iter().map(|(&kind,c)| (kind.to_owned(),json!({"disk":c.disk,"count":c.count,"largest":c.largest,"path":c.path.to_string_lossy()}))).collect::<serde_json::Map<_,_>>();
+            let profile=categories.iter().map(|(&kind,c)| (kind.to_owned(),c.summary())).collect::<serde_json::Map<_,_>>();
             json!({"profile":profile,"path":p.to_string_lossy(),"size":size.value(),"exclusive":exclusive.value(),"skipped":missing,"links":links,"count":count,"unwatched":unwatched})
         }).collect::<Vec<_>>();
         let top = |files: Largest| {

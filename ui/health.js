@@ -96,17 +96,82 @@ function healthDetails(panel,r) {
     const bytes = category.disk;
     const locate = () => api("locate","",category.path);
     const tip = tr("定位该类最大文件") + " · " + category.path + " · " + size(category.largest);
-    const b = button(panel.querySelector(".healthLegend"),
+    const line = document.createElement("div");
+    panel.querySelector(".healthLegend").append(line);
+    const show = () => showProfileFiles(r,key);
+    const b = button(line,
       '<i></i><span>' + tr(label) + ' · ' + category.count + '</span><strong>' + size(bytes) +
-      '</strong><small>' + (r.total ? (100*bytes/r.total).toFixed(1)+"%" : "—") + '</small>' + glyph("E8DA"), locate);
+      '</strong><small>' + (r.total ? (100*bytes/r.total).toFixed(1)+"%" : "—") + '</small>' + glyph("E76C"), show);
     b.firstChild.style.background = color;
-    b.title = tip;
-    if (bytes) parts.push({label:tr(label), color, bytes, action:locate, tip});
+    b.title = tr("查看分类大文件");
+    const reveal = button(line,glyph("E8DA"),locate,"healthLocate");
+    reveal.title = tip;
+    reveal.setAttribute("aria-label",tip);
+    if (bytes) parts.push({label:tr(label), color, bytes, action:show, tip:tr(label) + " · " + tr("查看分类大文件")});
   }
   paintMap(panel.querySelector("#treemap"),parts);
   const warning = document.createElement("p");
   warning.className = "healthRules";
   warning.textContent = (r.incomplete ? tr("统计不完整") + " · " : "") +
-    tr("点击色块或分类可定位该类最大文件。待核查占用为构建和缓存的估算上限，可能包含发布文件或共享文件，请勿直接删除。");
+    tr("点击色块或分类查看前 10 个大文件，右侧图标定位最大文件。待核查占用为构建和缓存的估算上限，可能包含发布文件或共享文件，请勿直接删除。");
   panel.append(warning);
+}
+
+// The dialog always uses the same snapshot as its project card.
+let profileRequest = 0;
+async function showProfileFiles(project, key) {
+  const dialog = $("#profileDialog"), body = $("#profileBody"), note = $("#profileStatus");
+  const request = ++profileRequest;
+  const sampledAt = stats?.sampledAt;
+  const active = () => dialog.open && request === profileRequest;
+  $("#profileTitle").textContent = project.label + " · " + tr(healthKinds[key][0]);
+  note.textContent = tr("正在读取…");
+  body.replaceChildren();
+  if (!dialog.open) dialog.showModal();
+  try {
+    const result = await api("profileFiles",key,project.item.path);
+    if (!active()) return;
+    if (!result || result.sampledAt !== sampledAt) {
+      note.textContent = tr("统计已改变，请关闭后重新查看。");
+      return;
+    }
+    const {disk, count, files} = result;
+    const listed = files.reduce((sum,f) => sum+f.disk,0);
+    const share = n => disk ? (100*n/disk).toFixed(1)+"%" : "—";
+    note.textContent = (result.incomplete ? tr("统计不完整") + " · " : "") +
+      tr("磁盘占用") + " " + size(disk) + " · " + files.length + " / " + count +
+      tr(" 个文件") + " · " + tr("榜内占比 ") + share(listed) + " · " + stamp(sampledAt);
+    const add = (tag, parent, text) => {
+      const el = document.createElement(tag);
+      el.textContent = text;
+      parent.append(el);
+      return el;
+    };
+    const header = add("div", body, "");
+    header.className = "profileRow profileHeading";
+    for (const key of ["名称","文件大小","磁盘占用","占比"]) add("span",header,tr(key));
+    for (const f of files) {
+      const row = button(body,"",async () => {
+        try { await api("locate","",f.path); }
+        catch {
+          if (active()) note.textContent = tr("无法定位文件，请检查路径或按 F5 更新。");
+        }
+      },"profileRow");
+      row.title = tr("定位 ") + f.path;
+      const info = add("span",row,"");
+      add("b",info,name(f.path));
+      add("small",info,f.path);
+      add("span",row,size(f.logical));
+      const amount = add("strong",row,size(f.disk));
+      const bar = add("span",amount,"");
+      bar.style.width = disk ? (100*f.disk/disk)+"%" : "0%";
+      bar.style.background = healthKinds[key][1];
+      add("span",row,share(f.disk));
+      row.insertAdjacentHTML("beforeend",glyph("E8DA"));
+    }
+    if (count > files.length) add("p",body,tr("榜外文件 ") + (count-files.length) + " · " + size(Math.max(0,disk-listed)));
+    body.scrollTop = 0;
+  } catch {
+    if (active()) note.textContent = tr("无法读取分类明细，请按 F5 更新统计。");
+  }
 }

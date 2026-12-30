@@ -38,7 +38,7 @@ const { chromium } = require("playwright-core"),
           unwatched: false,
           profile: {
             source:{disk:20,count:1,largest:20,path:r.path+"\\entry.ts"},
-            build:{disk:40,count:1,largest:40,path:r.path+"\\build\\demo.bin"},
+            build:{disk:40,count:12,largest:20,path:r.path+"\\build\\demo.bin"},
           },
           size: sz(60),
           exclusive: sz(50),
@@ -84,7 +84,7 @@ const { chromium } = require("playwright-core"),
       };
       window.__TAURI__ = {
         core: {
-          invoke: async (_, { action, path }) => {
+          invoke: async (_, { action, path, tool }) => {
             ops.push(action);
             if (action === "rescan" || action === "overview") {
               await new Promise((r) => setTimeout(r, 650));
@@ -92,6 +92,10 @@ const { chromium } = require("playwright-core"),
             }
             return {
               list: rows,
+              profileFiles: {sampledAt:window.staleProfile ? now-1 : now,disk:tool==="build"?40:20,count:tool==="build"?12:1,
+                files:tool==="build"?Array.from({length:10},(_,i)=>({
+                  path:path+"\\build\\"+(i?"part"+i:"demo")+".bin",disk:i?2:20,logical:i?2:12
+                })):[{path:path+"\\entry.ts",disk:20,logical:12}]},
               browse: {items:[{path:path+"\\demo.bin",name:"demo.bin",bytes:100,dir:false}],skipped:0},
               folderStats: {items:[{path:path+"\\demo.bin",size:sz(128),exclusive:sz(128),skipped:0}],total:sz(128),count:1,shared:sz(0)},
               pressure: {enabled:true,series:[
@@ -344,7 +348,28 @@ const { chromium } = require("playwright-core"),
     assert.match(await p.innerText(".healthHeader"),/Beta/);
     const locateBefore = await p.evaluate(() => ops.filter(op => op==="locate").length);
     await p.locator(".healthLegend button").first().click();
+    await p.waitForSelector("#profileDialog[open] button.profileRow");
+    assert.match(await p.innerText("#profileStatus"), /100.0%/);
+    assert.match(await p.innerText("button.profileRow"),/entry.ts/);
+    assert.match(await p.innerText("button.profileRow"),/12 B/);
+    await p.click("button.profileRow");
+    await p.click("#profileClose");
+    await p.locator("#treemap button").first().click();
+    await p.waitForSelector("button.profileRow");
+    assert.equal(await p.locator("button.profileRow").count(),10);
+    assert.match(await p.innerText("#profileBody"),/demo.bin/);
+    assert.match(await p.innerText("#profileBody"),/榜外文件 2 · 2 B/);
+    assert.match(await p.innerText("#profileStatus"),/95.0%/);
+    await p.keyboard.press("Escape");
+    await p.evaluate(() => {window.staleProfile=true;});
+    await p.locator(".healthLegend button").first().click();
+    await p.waitForFunction(() => document.querySelector("#profileStatus").textContent.includes("统计已改变"));
+    assert.equal(await p.locator("button.profileRow").count(),0);
+    await p.click("#profileClose");
+    await p.evaluate(() => {window.staleProfile=false;});
     assert.equal(await p.evaluate(() => ops.filter(op => op==="locate").length),locateBefore+1);
+    await p.locator(".healthLocate").first().click();
+    assert.equal(await p.evaluate(() => ops.filter(op => op==="locate").length),locateBefore+2);
     await p.fill("#search","Codex");
     assert.equal(await p.locator(".healthList button").count(),1);
     await p.fill("#search","");

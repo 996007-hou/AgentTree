@@ -751,6 +751,7 @@ search.oninput = () => {
 $("#back").onclick = () => go(null, -1);
 $("#forward").onclick = () => go(null, 1);
 $("#up").onclick = parent;
+$("#profileClose").onclick = () => $("#profileDialog").close();
 $("#refresh").onclick = () => here().analysis === "wholeDisk" ? scanWholeDisk() : refresh(true);
 $("#locate").onclick = () => api("locate", "", selected.path);
 $("#copyPath").onclick = () => copy($("#detail").textContent);

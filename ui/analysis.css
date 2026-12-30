@@ -303,3 +303,19 @@
   .healthBody {grid-template-columns:minmax(0,1fr)}
   .healthList {max-height:150px}
 }
+
+.healthLegend > div {display:grid;grid-template-columns:minmax(0,1fr) 34px;align-items:center}
+.healthLegend .healthLocate {display:flex;justify-content:center;color:var(--accent)}
+#profileDialog {width:min(790px,94vw);font-size:14px}
+#profileTitle {font-size:18px;min-width:0;flex:1;overflow-wrap:anywhere}
+#profileStatus,#profileDialog small,#profileBody p {color:var(--sub);font-size:13px}
+#profileBody {overflow:auto;max-height:55vh;margin:12px 0}
+#profileDialog .profileRow {
+  display:grid;grid-template-columns:minmax(0,1fr) 16% 16% 11% 18px;
+  gap:9px;text-align:right;align-items:center;width:100%;padding:10px 7px;
+  font-size:13px;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--line);
+}
+.profileRow > :first-child {text-align:left;min-width:0}
+.profileRow b,.profileRow small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.profileRow strong span {display:block;height:4px;border-radius:2px;margin-top:4px;margin-left:auto}
+.profileHeading {color:var(--sub);position:sticky;top:0;background:var(--bg)}

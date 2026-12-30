@@ -85,6 +85,15 @@ fn recent_times() -> std::collections::HashMap<(String, String), Vec<i64>> {
 }
 
 fn run(action: &str, tool: &str, path: &str) -> Result<Value> {
+    if action == "profileFiles" {
+        let cache = ALL.lock().map_err(|_| "请重启以恢复统计")?;
+        let mut result = cache
+            .profile_files(Path::new(path), tool)
+            .ok_or("请按 F5 更新项目统计")?;
+        let latest = LATEST.lock().map_err(|_| "请重启以恢复统计")?;
+        result["sampledAt"] = latest["sampledAt"].clone();
+        return Ok(result);
+    }
     let mut db = index()?;
     match action {
         "backupList" => agenttree::backup::list(),

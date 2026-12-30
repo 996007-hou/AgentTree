@@ -217,3 +217,39 @@ fn profile_counts_files_once_relative_to_each_project_on_first_scan() {
     assert_eq!(r["total"]["disk"], sum);
     assert_eq!(r["growth"]["added"]["disk"], 0);
 }
+
+#[test]
+fn category_details_are_bounded_sorted_and_use_the_existing_snapshot() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let build = root.join("build");
+    fs::create_dir(&build).unwrap();
+    for i in 1..=12 {
+        fs::write(build.join(format!("file{i}")), vec![1; 8192 * i]).unwrap();
+    }
+    fs::hard_link(build.join("file12"), build.join("alias")).unwrap();
+    let mut cache = Cache::tracking();
+    assert!(cache.profile_files(root, "build").is_none());
+    let paths = [root.to_owned()];
+    let report = cache.poll(&paths, false, true).unwrap();
+    let summary = &report["items"][0]["profile"]["build"];
+    assert!(summary.get("files").is_none());
+    assert!(cache.profile_files(&build, "build").is_none());
+    assert!(cache.profile_files(root, "unknown").is_none());
+    let data = cache.profile_files(root, "build").unwrap();
+    let files = data["files"].as_array().unwrap();
+    assert_eq!(files.len(), 10);
+    assert_eq!(data["count"], 12);
+    assert_eq!(data["disk"], summary["disk"]);
+    assert_eq!(files[0]["path"], summary["path"]);
+    assert_eq!(files[0]["logical"], 12 * 8192);
+    assert!(
+        files
+            .windows(2)
+            .all(|w| w[0]["disk"].as_u64() >= w[1]["disk"].as_u64())
+    );
+    fs::rename(&build, root.join("moved")).unwrap();
+    assert_eq!(cache.profile_files(root, "build").unwrap(), data);
+    cache.poll(&paths, false, true).unwrap();
+    assert!(cache.profile_files(root, "build").is_none());
+}
