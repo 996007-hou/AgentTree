@@ -176,3 +176,15 @@
 .pressureLegend .c .swatch {
   border-top: 2px dotted #8463ce;
 }
+
+#comparison {padding:2px 14px 12px; background:var(--nav); border:1px solid var(--line); border-radius:8px}
+#pressureDelta {font-size:13px;font-variant-numeric:tabular-nums}
+.deltaHeader, .deltaLine {display:flex;gap:12px;align-items:center;margin:9px 0;justify-content:space-between}
+.deltaHeader {flex-wrap:wrap}
+.deltaLine {display:grid;grid-template-columns:minmax(130px,1fr) 38% 90px}
+.deltaLine > div {height:7px;border-radius:6px;background:var(--line);overflow:hidden}
+.deltaLine i {display:block;height:100%;background:#35867b}
+.deltaLine .plus {background:#d67828}
+.deltaLine strong {text-align:right}
+#pressureDelta small {color:var(--sub)}
+.driveChanges button small {background:var(--active);border-radius:4px;padding:2px 5px}

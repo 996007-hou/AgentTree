@@ -309,6 +309,17 @@ function largestDrop(row, at) {
   return worst;
 }
 
+// Classify path components only. A matching name is a hint, never a writer identity.
+function growthKind(path) {
+  const dirs = path.toLowerCase().split(/[\\/]/).slice(0,-1);
+  if (dirs.includes("node_modules")) return tr("项目依赖");
+  if (dirs.some(d => [".cache", ".gradle", "__pycache__", ".next"].includes(d)))
+    return tr("可能的缓存");
+  if (dirs.some(d => ["target", "dist", "build", "obj"].includes(d)))
+    return tr("可能的构建产物");
+  return "";
+}
+
 function driveChanges(el, row, at) {
   const worst = largestDrop(row, at);
   const growth = globalStats?.growth;
@@ -329,7 +340,8 @@ function driveChanges(el, row, at) {
     summary.textContent = tr("本盘增长文件 · 自 ") + date(growth.at) + tr(" 起（独立比较时段）");
     details.append(summary);
     for (const file of files) {
-      const row = button(details, "<em>" + esc(file.path) + "</em><strong>+" + size(file.bytes) +
+      const kind = growthKind(file.path);
+      const row = button(details, (kind ? "<small>" + esc(kind) + "</small>" : "") + "<em>" + esc(file.path) + "</em><strong>+" + size(file.bytes) +
         "</strong>" + glyph("E8DA"), () => api("locate", "", file.path));
       row.title = tr("定位 ") + file.path;
     }
@@ -337,6 +349,7 @@ function driveChanges(el, row, at) {
   } else if (worst) {
     box.append(tr(" · 暂无可对比的增长文件"));
   }
+  if (worst) button(box,tr("排查最大下降时段"),() => openPressure(row.letter,worst.end));
   el.append(box);
 }
 

@@ -112,11 +112,12 @@ fn memory() -> Value {
 
 fn snapshot() -> Result<Value> {
     let mut drives = serde_json::Map::new();
+    let temp = std::env::temp_dir();
     for d in fixed_drives()?.0 {
         let mut files = serde_json::Map::new();
         let root = format!("{}\\", d.letter);
         // Directory entries also expose the metadata of locked system files.
-        if let Ok(entries) = fs::read_dir(root) {
+        if let Ok(entries) = fs::read_dir(&root) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
                 if matches!(
@@ -134,9 +135,15 @@ fn snapshot() -> Result<Value> {
                 }
             }
         }
+        let root = std::path::Path::new(&root);
+        let temp_usage = crate::usage::pressure_usage(
+            root,
+            temp.starts_with(root).then_some(temp.as_path()),
+            &mut files,
+        );
         drives.insert(
             d.letter,
-            json!({"id":d.volume,"total":d.total,"free":d.free,"files":files}),
+            json!({"id":d.volume,"total":d.total,"free":d.free,"files":files,"temp":temp_usage}),
         );
     }
     Ok(

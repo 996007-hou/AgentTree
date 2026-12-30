@@ -5,10 +5,11 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 const context = vm.createContext({
+  $: () => ({}), tr: s => s,
   document: { querySelector: () => ({}) },
   localStorage: { getItem: () => null },
 });
-for (const file of ["workspace.js", "disks.js"]) {
+for (const file of ["workspace.js", "disks.js", "pressure.js"]) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../ui", file), "utf8"), context);
 }
 
@@ -45,4 +46,27 @@ test("largest drop compares adjacent samples and requires matching coverage", ()
   assert.equal(context.largestDrop(row, 4).net, null);
   row.history = [];
   assert.equal(context.largestDrop(row, 4), null);
+});
+
+test("diagnostics compare allocations, matching temp scope and actual peak", () => {
+  const sample = (ms, free, disk, temp) => ({ms,drive:{id:"a",total:5000,free,
+    files:{sys:{disk,bytes:9999},legacy:{bytes:999}},temp:{disk:temp,scope:[1]}}});
+  const data = [sample(1,3000,5,10),sample(100000,600,30,50),
+    sample(630000,500,90,40),sample(700000,400,200,20)];
+  let r = context.pressureComparison(data,3,true);
+  assert.equal(r.start,100000);
+  assert.equal(r.sum,140);
+  assert.equal(r.remainder,60);
+  assert.equal(r.unknown.join(), "legacy");
+  assert.equal(context.pressureComparison(data,3).sum,90);
+  data[3].drive.temp.scope=[2];
+  assert.equal(context.pressureComparison(data,3).sum,110);
+  data[3].drive.id="b";
+  assert.equal(context.pressureComparison(data,3),null);
+  assert.equal(context.pressureComparison(data,0),null);
+});
+test("growth hints use directory components only", () => {
+  assert.equal(context.growthKind("C:/demo/target/debug/app.exe"), "可能的构建产物");
+  assert.equal(context.growthKind("C:/demo/node_modules/app/build/a"), "项目依赖");
+  assert.equal(context.growthKind("C:/demo/rebuild/target"), "");
 });

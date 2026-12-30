@@ -79,8 +79,11 @@ function renderPressureSample(series, index) {
       })))
     : tr("<p>此盘未读到受监测的系统文件。</p>");
 
+  if (d.temp) html += '<p class="pressureNote">' + tr("临时目录（仅顶层文件）") + " · " +
+    tr("磁盘占用") + " " + size(d.temp.disk) + "</p>";
   const apps = sample.apps || [];
-  html += tr("<h3>进程私有提交内存</h3>");
+  html += tr("<h3>进程私有提交内存</h3>") + '<small class="pressureNote">' +
+    tr("仅列出可读取的前 10 组进程，内存用量不能证明文件写入来源。") + '</small>';
   html += apps.length
     ? '<p class="pressureNote">' + tr("条形按此列表最大项缩放。") + "</p>" +
       pressureRelative(apps.map((app) => ({
@@ -158,25 +161,39 @@ async function refreshPressure(targetMs) {
     const { enabled, series } = await api("pressure", "", pressureDrive);
     if (!pressureDialog.open || request !== pressureRequest) return;
     body.innerHTML = tr('<p id="pressureHistoryNote"></p><section id="pressureChart" hidden></section>' +
-      '<label class="pressurePick">采样时间 <select id="pressureTime"></select></label><div id="pressureSample"></div>');
+      '<label class="pressurePick">采样时间 <select id="pressureTime"></select></label>' +
+      '<section id="comparison"><label class="pressurePick">变化排查 <select id="pressureRange">' +
+      '<option value="previous">与上次采样比较</option><option value="peak">与近 10 分钟可用空间最高点比较</option>' +
+      '</select></label><div id="pressureDelta" aria-live="polite"></div></section><div id="pressureSample"></div>');
     $("#pressureHistoryNote").textContent = !enabled
       ? tr("当前仅显示实时用量，可在设置中开启 24 小时记录。")
       : series.length < 2
         ? tr("已开启 24 小时记录，至少 2 次采样后显示历史曲线。约每分钟采样一次。")
         : tr("在下拉列表切换最近 24 小时的采样。");
+    if (!enabled) {
+      button($("#pressureHistoryNote"), tr("打开记录设置"), () => {
+        pressureDialog.close();
+        openSettings("general");
+      });
+    }
+    $("#comparison").hidden = series.length < 2;
+    const range = $("#pressureRange");
+    range.value = Number.isFinite(targetMs) ? "previous" : "peak";
     const picker = $("#pressureTime");
+    range.onchange = () => renderComparison(series,picker.selectedIndex);
     for (const [index, sample] of series.entries()) {
       picker.add(new Option(stamp(sample.ms) + (index === series.length - 1 ? tr(" · 当前") : ""), index));
     }
     picker.disabled = series.length < 2;
     const choose = (index) => {
       picker.selectedIndex = index;
+      renderComparison(series,index);
       pressureChart(series, index, choose);
       renderPressureSample(series, index);
     };
     picker.onchange = () => choose(picker.selectedIndex);
     let selected = series.length - 1;
-    if (Number.isFinite(targetMs)) {
+    if (enabled && Number.isFinite(targetMs)) {
       for (let i = 0; i < series.length; i++)
         if (Math.abs(series[i].ms - targetMs) < Math.abs(series[selected].ms - targetMs)) selected = i;
       if (Math.abs(series[selected].ms - targetMs) > 90000) {
@@ -204,3 +221,66 @@ function openPressure(letter, targetMs) {
 }
 $("#pressureRefresh").onclick = refreshPressure;
 $("#pressureClose").onclick = () => pressureDialog.close();
+
+// Compare only readings from the same volume and only allocation sizes.
+// Logical lengths, process memory and project estimates are never added here.
+function pressureComparison(series, index, peak = false) {
+  const end = series[index];
+  if (!end || !index) return null;
+  let first = index - 1;
+  const matches = s => s.drive.id === end.drive.id && s.drive.total === end.drive.total &&
+    Number.isFinite(s.drive.free) && s.ms < end.ms;
+  if (!matches(series[first]) || !Number.isFinite(end.drive.free)) return null;
+  if (peak) {
+    if (end.ms - series[first].ms > 600000) return null;
+    for (let i = first - 1; i >= 0; --i) {
+      if (!matches(series[i]) || end.ms - series[i].ms > 600000) break;
+      if (series[i].drive.free > series[first].drive.free) first = i;
+    }
+  }
+  const start = series[first], changes = [], unknown = [];
+  const before = start.drive.files || {}, after = end.drive.files || {};
+  function add(name, a, b) {
+    if (Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= 0 && b >= 0)
+      changes.push({name, delta: b-a});
+    else unknown.push(name);
+  }
+  for (const name of new Set([...Object.keys(before), ...Object.keys(after)]))
+    add(name, before[name]?.disk, after[name]?.disk);
+  const a = start.drive.temp, b = end.drive.temp;
+  if (a || b) {
+    const same = a?.scope && JSON.stringify(a.scope) === JSON.stringify(b?.scope);
+    add("%TEMP%", same ? a.disk : null, b?.disk);
+  }
+  changes.sort((a,b) => b.delta - a.delta);
+  const used = start.drive.free - end.drive.free;
+  const sum = changes.reduce((n, item) => n + item.delta, 0);
+  return {start:start.ms, end:end.ms, used, changes, unknown, sum, remainder:used-sum};
+}
+
+function renderComparison(series, index) {
+  const target = $("#pressureDelta");
+  const peak = $("#pressureRange").value === "peak";
+  const report = pressureComparison(series,index,peak);
+  if (!report) {
+    target.textContent = tr("此时段缺少两次可比较的占用采样。");
+    return;
+  }
+  const {start,end,used,changes,unknown,sum,remainder} = report;
+  const peakValue = Math.max(1, ...changes.map(e => Math.abs(e.delta)));
+  let html = '<div class="deltaHeader"><strong>' + tr("磁盘已用变化 ") + deltaText(used) +
+    '</strong><small>' + stamp(start) + " → " + stamp(end) + '</small></div>';
+  if (changes.length) {
+    html += '<div class="deltaHeader"><span>' + tr("可比项目净变化 ") + deltaText(sum) +
+      '</span><span>' + tr("其余净变化 ") + deltaText(remainder) + '</span></div>';
+    for (const item of changes) {
+      const label = item.name === "%TEMP%" ? tr("临时目录（仅顶层文件）") : item.name;
+      html += '<div class="deltaLine"><span>' + esc(label) + '</span><div><i class="' +
+        (item.delta > 0 ? "plus" : "minus") + '" style="width:' +
+        (100 * Math.abs(item.delta) / peakValue) + '%"></i></div><strong>' + deltaText(item.delta) + '</strong></div>';
+    }
+  } else html += '<p>' + tr("没有两次都读到实际占用的文件。") + '</p>';
+  if (unknown.length) html += '<small>' + tr("未计入差额计算 ") + esc(unknown.join(" · ")) + '</small>';
+  html += '<p class="pressureNote">' + tr("条形按变化绝对值缩放。其余变化包含未监测文件、回收空间和采样误差。") + '</p>';
+  target.innerHTML = html;
+}

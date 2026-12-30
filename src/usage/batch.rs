@@ -72,6 +72,10 @@ fn decode(mut bytes: &[u8], parent: &Path, volume: u64, out: &mut Vec<Entry>) ->
 }
 
 pub(super) fn entries(parent: &Path) -> Option<Vec<Entry>> {
+    limited(parent, usize::MAX).map(|(_, entries)| entries)
+}
+
+pub(super) fn limited(parent: &Path, limit: usize) -> Option<(Identity, Vec<Entry>)> {
     let dir = fs::OpenOptions::new()
         .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
@@ -106,9 +110,12 @@ pub(super) fn entries(parent: &Path) -> Option<Vec<Entry>> {
         {
             return (std::io::Error::last_os_error().raw_os_error()
                 == Some(ERROR_NO_MORE_FILES as i32))
-            .then_some(result);
+            .then_some(((id.VolumeSerialNumber, id.FileId.Identifier), result));
         }
         let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), len) };
         decode(bytes, parent, id.VolumeSerialNumber, &mut result)?;
+        if result.len() > limit {
+            return None;
+        }
     }
 }

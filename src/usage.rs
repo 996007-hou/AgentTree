@@ -93,6 +93,49 @@ fn measure(path: &Path) -> Option<(Identity, Size)> {
     ))
 }
 
+// Bounded, non-recursive diagnostics. Never retain names of temporary files.
+pub(crate) fn pressure_usage(
+    root: &Path,
+    temp: Option<&Path>,
+    files: &mut serde_json::Map<String, Value>,
+) -> Option<Value> {
+    let mut seen = HashSet::new();
+    let ((volume, _), entries) = batch::limited(root, 4096)?;
+    {
+        for e in entries {
+            let name = e.path.file_name()?.to_string_lossy().to_ascii_lowercase();
+            if let Some(item) = files.get_mut(&name)
+                && let Some((id, size)) = e.value
+                && item["bytes"].as_u64() == Some(size.logical)
+                && seen.insert(id)
+            {
+                item["disk"] = json!(size.disk);
+            }
+        }
+    }
+    let temp = temp?;
+    if temp == root
+        || fs::symlink_metadata(temp).ok()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    {
+        return None;
+    }
+    let ((temp_volume, scope), entries) = batch::limited(temp, 4096)?;
+    if volume != temp_volume || scope == [0; 16] {
+        return None;
+    }
+    let mut bytes = 0u64;
+    for e in entries {
+        if e.attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            continue;
+        }
+        let (id, size) = e.value?;
+        if seen.insert(id) {
+            bytes = bytes.checked_add(size.disk)?;
+        }
+    }
+    Some(json!({"scope":scope,"disk":bytes}))
+}
+
 struct Watch(isize);
 impl Drop for Watch {
     fn drop(&mut self) {
@@ -552,5 +595,28 @@ impl Cache {
         }
         json!({"overlaps":overlaps,"byDrive":by_drive,"growth":growth,"total":total.value(),"shared":shared.value(),"count":owners.len(),"skipped":skipped,"items":items,"unwatched":unwatched,
             "incomplete":skipped>links,"largest":{"disk":top(disk),"logical":top(logical)}})
+    }
+}
+
+#[cfg(test)]
+mod pressure_tests {
+    use super::*;
+    #[test]
+    fn shallow_usage_deduplicates_links_and_ignores_subfolders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let temp = root.join("temp");
+        fs::create_dir(&temp).unwrap();
+        let file = temp.join("example");
+        fs::write(&file, [0; 16384]).unwrap();
+        fs::hard_link(&file, temp.join("alias")).unwrap();
+        fs::create_dir(temp.join("nested")).unwrap();
+        fs::write(temp.join("nested/other"), [1; 32768]).unwrap();
+        let mut files = serde_json::Map::new();
+        let result = pressure_usage(root, Some(&temp), &mut files).unwrap();
+        assert_eq!(result["disk"], measure(&file).unwrap().1.disk);
+        assert!(!result.to_string().contains("example"));
+        assert!(batch::limited(&temp, 1).is_none());
+        assert!(pressure_usage(root, Some(root), &mut files).is_none());
     }
 }

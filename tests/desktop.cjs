@@ -88,8 +88,8 @@ const { chromium } = require("playwright-core"),
               browse: {items:[{path:path+"\\demo.bin",name:"demo.bin",bytes:100,dir:false}],skipped:0},
               folderStats: {items:[{path:path+"\\demo.bin",size:sz(128),exclusive:sz(128),skipped:0}],total:sz(128),count:1,shared:sz(0)},
               pressure: {enabled:true,series:[
-                {ms:now-60000,drive:{total:1000,free:200,files:{"pagefile.sys":{bytes:100,time:now-60000}}},memory:null,apps:[]},
-                {ms:now,drive:{total:1000,free:100,files:{"pagefile.sys":{bytes:200,time:now}}},
+                {ms:now-60000,drive:{total:1000,free:200,files:{"pagefile.sys":{bytes:100,disk:110,time:now-60000}}},memory:null,apps:[]},
+                {ms:now,drive:{total:1000,free:100,files:{"pagefile.sys":{bytes:200,disk:190,time:now}}},
                   memory:{available:400,physical:800,commit:700,limit:900},apps:[{name:"Demo.exe",bytes:100,count:2}]},
               ]},
               status: { drop: window.testDrop, automatic: true, discoveryRevision: window.discoveryRevision },
@@ -273,6 +273,8 @@ const { chromium } = require("playwright-core"),
     await p.waitForSelector("#pressureTime");
     assert.match(await p.innerText("#pressureHistoryNote"), /最接近/);
     assert.match(await p.innerText("#pressureSample"), /相比上次采样.*[+]100 B/);
+    assert.match(await p.innerText("#pressureDelta"), /其余净变化 [+]20 B/);
+    assert.match(await p.innerText(".deltaLine"), /[+]80 B/);
     await p.click("#pressureClose");
     await p.evaluate(async () => { window.testDrop = null; await checkStatus(); });
     assert.ok(await p.isHidden("#dropAlert"));
@@ -286,7 +288,7 @@ const { chromium } = require("playwright-core"),
     assert.equal(await p.locator("#pressureSample [role=meter]").count(), 1);
     await p.click("#pressureClose");
     assert.match(await p.innerText(".driveChanges"), /差额 \+70 B/);
-    await p.click(".driveChanges button");
+    await p.click(".driveChanges details button");
     await nav("全盘增长检测");
     await p.locator(".wholeDiskControls button").first().click();
     await p.waitForSelector(".wholeDiskRow");
