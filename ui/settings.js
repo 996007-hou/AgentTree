@@ -31,6 +31,7 @@ async function openSettings(panel) {
   countFeature("settings");
   renderCounts();
   $("#language").value = language;
+  $("#startPage").value = localStorage.getItem("startPage") === "folders" ? "folders" : "dashboard";
   const prefs = await api("preferences");
   if ($("dialog[open]")) return;
   $("#buildVersion").textContent = "AgentTree " + prefs.version;
@@ -107,6 +108,8 @@ settings.querySelector("form").onsubmit = async (event) => {
   $("#savePrefs").disabled = true;
   try {
     await api("savePreferences", "", JSON.stringify(input));
+    localStorage.setItem("startPage", $("#startPage").value);
+    await persistUiState();
     settings.close();
     if ($("#language").value !== language) {
       localStorage.setItem("language", $("#language").value);
@@ -188,7 +191,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 const features = {
-  home: tr("全部工作目录"), scope: tr("工具与盘符"), folder: tr("文件夹"), drives: tr("磁盘总览"),
+  dashboard: tr("首页"), home: tr("全部工作目录"), scope: tr("工具与盘符"), folder: tr("文件夹"), drives: tr("磁盘总览"),
   analysis: tr("空间分析"), recent: tr("最近工作"), favorites: tr("收藏夹"), history: tr("导入预览"),
   add: tr("添加目录"), ai: tr("让 AI 登记"), git: "Git", settings: tr("设置与帮助"), pressure: tr("占用排查"),
 };
@@ -212,7 +215,7 @@ $("#clearCounts").onclick = () => {
 };
 $("#gitBtn").addEventListener("click", () => countFeature("git"));
 
-const backupKeys = /^(favorites|theme|language|previewOffered|feature\.[\w]+|(file|project)(NameWidth|ColumnWidth[1-4]))$/;
+const backupKeys = /^(startPage|favorites|theme|language|previewOffered|feature\.[\w]+|(file|project)(NameWidth|ColumnWidth[1-4]))$/;
 function uiState() {
   return Object.fromEntries(Object.keys(localStorage).filter(k => backupKeys.test(k)).map(k => [k, localStorage.getItem(k)]));
 }

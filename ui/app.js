@@ -66,16 +66,18 @@ function tree() {
   const nav = $("nav"),
     v = here();
   nav.replaceChildren();
+  button(nav, glyph("E80F") + tr("首页"), () => go({...home, analysis:"dashboard"}),
+    v.analysis === "dashboard" ? "on" : "");
   button(
     nav,
-    glyph("E80F") +
+    glyph("E8B7") +
       tr("全部工作目录<small>") +
       new Set(
         links.filter((l) => !l.temporary).map((l) => l.path.toLowerCase()),
       ).size +
       "</small>",
     () => go(home),
-    !v.tool && !v.analysis && !v.drive && !v.favorites ? "on" : "",
+    !v.tool && !v.temporary && !v.analysis && !v.drive && !v.favorites ? "on" : "",
   );
   button(
     nav,
@@ -157,11 +159,12 @@ function crumbs() {
       bar.insertAdjacentHTML("beforeend", glyph("E76C"));
     button(bar, esc(text), () => go(dest));
   };
-  add(tr("全部工作目录"), home);
+  if (v.analysis === "dashboard") add(tr("首页"), v);
+  else add(tr("全部工作目录"), home);
   if (v.favorites) add(tr("收藏夹"), { ...home, favorites: true });
   if (v.analysis === "recent") add(tr("最近工作"), v);
   else if (v.analysis === "wholeDisk") add(tr("全盘增长检测"), v);
-  else if (v.analysis) add(v.analysis === "drives" ? tr("磁盘总览") : tr("空间分析"), v);
+  else if (v.analysis && v.analysis !== "dashboard") add(v.analysis === "drives" ? tr("磁盘总览") : tr("空间分析"), v);
   if (v.tool) add(v.tool, { ...home, tool: v.tool });
   if (v.temporary) add(tr("临时工作"), { ...home, tool: v.tool, temporary: true });
   if (v.drive) add(v.drive + tr(" 盘"), { ...v, dirs: [] });
@@ -171,7 +174,7 @@ function crumbs() {
   bar.scrollLeft = bar.scrollWidth;
   $("#back").disabled = !cursor;
   $("#forward").disabled = cursor === stack.length - 1;
-  $("#up").disabled = !v.tool && !isDir() && !v.analysis && !v.drive && !v.favorites;
+  $("#up").disabled = !v.tool && !v.temporary && !isDir() && !v.analysis && !v.drive && !v.favorites;
 }
 
 function go(dest, offset = 0) {
@@ -330,7 +333,9 @@ function updateSnapshotTime() {
 function roots() {
   const m = new Map(),
     v = here();
+  const projects = v.temporary && !v.tool ? new Set(links.filter(l => !l.temporary).map(l => l.path.toLowerCase())) : null;
   for (const l of links) {
+    if (projects?.has(l.path.toLowerCase())) continue;
     if (v.favorites && !isPinned(l)) continue;
     if (
       !v.favorites && !v.analysis &&
@@ -508,7 +513,7 @@ function render() {
   search.placeholder =
     here().analysis === "wholeDisk" ? tr("搜索盘符或目录路径") : here().analysis === "drives"
       ? tr("筛选盘符")
-      : here().analysis === "recent" ? tr("搜索项目或工具")
+      : ["recent","dashboard"].includes(here().analysis) ? tr("搜索项目或工具")
       : analysis
         ? tr("筛选目录和文件排行")
         : tr("搜索当前列表");
@@ -525,6 +530,7 @@ function render() {
     if (here().analysis === "drives") renderDisks();
     else if (here().analysis === "wholeDisk") renderWholeDisk();
     else if (here().analysis === "recent") renderRecent();
+    else if (here().analysis === "dashboard") renderDashboard();
     else renderAnalysis();
     return;
   }
@@ -889,4 +895,7 @@ $("#extras").addEventListener("beforetoggle", (event) => {
   $("#extras").style.top = rect.bottom + 5 + "px";
 });
 $("#extras").addEventListener("click", () => $("#extras").hidePopover(), true);
-document.addEventListener("DOMContentLoaded", async () => { if (await initializeUiState()) refresh(); }, {once:true});
+document.addEventListener("DOMContentLoaded", async () => { if (await initializeUiState()) {
+    if (localStorage.getItem("startPage") !== "folders") stack[0] = {...home, analysis:"dashboard"};
+    refresh();
+  } }, {once:true});

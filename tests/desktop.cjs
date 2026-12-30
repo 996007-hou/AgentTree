@@ -43,7 +43,9 @@ const { chromium } = require("playwright-core"),
         overlaps: [{ paths: rows.map((r) => r.path), size: sz(10), count: 1 }],
         sampledAt: now,
         history: {
-          periods: Array(3).fill({ start: 0, sizes: {} }),
+          now,
+          periods: [{start:0, at:now-5000, sizes:{[rows[0].path.toLowerCase()]:{ms:now-5000,size:sz(40)}}},
+            {start:0,sizes:{}},{start:0,sizes:{}}],
           points: [],
         },
         largest: { disk: [], logical: [] },
@@ -190,6 +192,20 @@ const { chromium } = require("playwright-core"),
     await p.waitForSelector("#refresh:enabled");
     const nav = (t) =>
       p.locator("nav button").filter({ hasText: t }).first().click();
+    await p.waitForSelector(".dashboard");
+    assert.deepEqual(await p.locator(".dashCards strong").allTextContents(), ["2","1","160 B","—"]);
+    assert.match(await p.innerText(".dashLists"), /[+]20 B/);
+    assert.equal(await p.locator(".dashDrives button").count(),1);
+    assert.match(await p.innerText(".dashCurve"), /−100 B/);
+    await p.fill("#search","WorkBuddy");
+    assert.match(await p.innerText(".dashLists"), /Beta/);
+    assert.doesNotMatch(await p.innerText(".dashLists"), /Alpha/);
+    await p.fill("#search","");
+    assert.equal(await p.locator(".dashLists section:first-child .dashPair").count(),2);
+    await p.locator(".dashCards button").nth(1).click();
+    assert.match(await p.innerText("#rows"), /Chat/);
+    await nav("首页");
+    await nav("全部工作目录");
     const total = () => p.innerText("#total");
     assert.equal(await total(), "110 B");
     const grip = p.locator(".columnGrip").first(),
@@ -342,10 +358,12 @@ const { chromium } = require("playwright-core"),
     await p.waitForSelector("#openRelease:visible");
     assert.match(await p.innerText("#updateStatus"), /v1\.0\.0/);
     await p.locator('[data-panel="general"]').click();
+    await p.selectOption("#startPage","folders");
     await p.check("#keepGrowth");
     await p.click("#savePrefs");
     await p.reload();
     await p.waitForSelector("#refresh:enabled");
+    assert.ok(await p.isVisible("#rows"));
     await nav("收藏夹");
     assert.equal(await total(), "60 B");
     await p.locator(".row").first().dblclick();
@@ -359,6 +377,7 @@ const { chromium } = require("playwright-core"),
     await p.reload();
     await p.waitForSelector("#refresh:enabled");
     for (const name of [
+      "Home",
       "All folders",
       "Recent",
       "Drives",

@@ -83,27 +83,7 @@ function renderAnalysis() {
   drawTrend(points, valid, comparable);
   drawMap();
   drawFileGrowth(match);
-  const ranking = stats.items
-    .filter(match)
-    .map((item) => {
-      const first = base.sizes[item.path.toLowerCase()];
-      const initial = first?.size[metric];
-      return {
-        item,
-        first,
-        initial,
-        isNew: first && first.ms > base.at,
-        delta:
-          comparable && !excludedPaths.has(item.path) && first && first.ms < h.now
-            ? item.size[metric] - initial
-            : null,
-      };
-    })
-    .sort(
-      (a, b) =>
-        (b.delta ?? -Infinity) - (a.delta ?? -Infinity) ||
-        b.item.size[metric] - a.item.size[metric],
-    );
+  const ranking = directoryRanking(stats.items.filter(match), base, h, comparable, excludedPaths, metric);
   const growth = $("#growth");
   for (const { item, first, initial, isNew, delta } of ranking) {
     const note = !comparable || excludedPaths.has(item.path)
@@ -342,4 +322,27 @@ function drawMap() {
     100,
     100,
   );
+}
+
+function directoryRanking(items, base, h, comparable, excludedPaths, metric) {
+  return items
+    .map((item) => {
+      const first = base.sizes[item.path.toLowerCase()];
+      const initial = first?.size[metric];
+      return {
+        item,
+        first,
+        initial,
+        isNew: first && first.ms > base.at,
+        delta:
+          comparable && !excludedPaths.has(item.path) && first && first.ms < h.now
+            ? item.size[metric] - initial
+            : null,
+      };
+    })
+    .sort(
+      (a, b) =>
+        (b.delta ?? -Infinity) - (a.delta ?? -Infinity) ||
+        b.item.size[metric] - a.item.size[metric],
+    );
 }

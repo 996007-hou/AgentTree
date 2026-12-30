@@ -226,3 +226,55 @@
 .context details { margin-top: 6px; overflow-wrap: anywhere; user-select: text; }
 .context summary { cursor: pointer; color: var(--accent); }
 #trend strong { color: var(--ink); font-size: 16px; }
+
+.dashboard {
+  display:grid;
+  gap:14px;
+  font-variant-numeric:tabular-nums;
+  container-type:inline-size;
+}
+.dashCards, .dashLists, .dashDrives {
+  display:grid;
+  gap:10px;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+}
+.dashLists {grid-template-columns:repeat(2,minmax(0,1fr))}
+.dashDrives {grid-template-columns:repeat(auto-fit,minmax(165px,1fr))}
+.dashCards button, .dashPanel {
+  border:1px solid var(--line);
+  border-radius:9px;
+  padding:12px;
+  min-width:0;
+}
+.dashCards button, .dashDrives button {
+  display:grid;
+  text-align:left;
+  grid-template-columns:minmax(0,1fr);
+  gap:7px;
+  background:var(--nav);
+  white-space:normal;
+}
+.dashboard button:hover {background:var(--active)}
+.dashCards strong {font-size:21px;font-weight:600;color:var(--accent)}
+#analysis .dashPanel h3 {margin:0 0 9px;gap:8px;flex-wrap:wrap}
+.dashPanel h3 button {color:var(--accent);font-size:13px}
+.dashDrives button {padding:10px;border-radius:6px}
+.dashPair {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dashPanel > button.dashPair {width:100%;padding:9px 6px;text-align:left}
+.dashPair > span {min-width:0;flex:1}
+.dashPair > span > :is(span,small) {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dashPair > strong {font-weight:500;font-size:13px}
+.dashBar {height:6px;border-radius:6px;background:var(--line);overflow:hidden}
+.dashBar i {display:block;height:100%;background:var(--accent);border-radius:inherit}
+.dashBar i.critical {background:#d87820}
+.dashPair span .dashBar {height:4px;margin-top:5px}
+@container (max-width:680px) {
+  .dashCards {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dashLists {grid-template-columns:minmax(0,1fr)}
+}
+
+.dashCurve {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dashCurve svg {width:45%;height:32px;color:var(--accent)}
+.dashCurve span {font-size:12px;white-space:nowrap}
+.dashCurve .loss {color:#ab4b00}
+.dark .dashCurve .loss {color:#ffb572}

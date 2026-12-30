@@ -181,3 +181,111 @@ function attachColumnResize(cols, inside) {
 }
 
 function syncColumnScroll() { $("#columns").scrollLeft = $("#rows").scrollLeft; }
+
+function renderDashboard() {
+  const area = $("#analysis"), scroll = area.scrollTop;
+  const filter = search.value.trim().toLowerCase();
+  const matches = (...values) => values.join(" ").toLowerCase().includes(filter);
+  const byPath = new Map();
+  for (const link of links) {
+    const key = link.path.toLowerCase();
+    const entry = byPath.get(key) || {path: link.path, tools: new Set(), temporary: true, time: 0};
+    entry.tools.add(link.tool);
+    if (!entry.name || !link.temporary) entry.name = link.name || name(link.path);
+    entry.temporary &&= !!link.temporary;
+    if (link.time > entry.time) entry.time = link.time;
+    byPath.set(key, entry);
+  }
+  const entries = [...byPath.values()].sort((a,b) => b.time - a.time);
+  const projects = entries.filter(e => !e.temporary);
+  const visible = entries.filter(e => matches(e.path, e.name, ...e.tools));
+  const open = analysis => go({...home, analysis});
+  area.replaceChildren();
+  const node = (parent, tag, cls, text) => {
+    const el = document.createElement(tag);
+    el.className = cls;
+    if (text != null) el.textContent = text;
+    parent.append(el);
+    return el;
+  };
+  const dash = node(area, "div", "dashboard");
+  const heading = node(dash, "div", "analysisTitle");
+  node(heading, "h2", "", tr("首页"));
+  node(heading, "small", "", stats?.sampledAt ? tr("统计于 ") + stamp(stats.sampledAt) :
+    refreshing ? tr("正在统计工作目录…") : tr("按 F5 读取空间统计。"));
+  const cards = node(dash, "div", "dashCards");
+  function card(label, value, action) {
+    const b = button(cards, "", action);
+    node(b,"small","",tr(label));
+    node(b,"strong","",value);
+  }
+  card("已登记项目", projects.length, () => go(home));
+  card("临时工作", entries.length-projects.length, () => go({...home, temporary:true}));
+  card("磁盘占用 · 已去重", stats?.total ? size(stats.total.disk)+(stats.incomplete ? " *" : "") : "—", () => open(true));
+  const h = stats?.history, base = h?.periods?.[0];
+  const comparable = h && new Date(h.now).toDateString() === new Date().toDateString() && (h.comparable ?? !stats.incomplete);
+  const points = comparable && base ? h.points.filter(p => p.ms >= base.start) : [];
+  const change = points.length > 1 ? deltaText(points.at(-1).disk - points[0].disk) : "—";
+  card(stats?.incomplete ? "今日可比目录净变化" : "今日目录净变化", change, () => { period = 0; open(true); });
+  if (stats?.incomplete) node(dash,"small","",tr("* 部分项目未计入，增长仅比较完整目录。"));
+  const panel = (label, action, parent = dash) => {
+    const part = node(parent,"section","dashPanel");
+    const head = node(part,"h3","");
+    node(head,"span","",tr(label));
+    button(head,tr("查看全部 →"),action);
+    return part;
+  };
+  const capacity = panel("磁盘总览", () => open("drives"));
+  const drives = node(capacity,"div","dashDrives");
+  for (const d of [...(diskReport?.rows || [])].filter(d => d.total > 0).sort((a,b) => a.free/a.total-b.free/b.total)) {
+    const b = button(drives,"",() => openPressure(d.letter));
+    const ratio = d.free/d.total;
+    const title = node(b,"div","dashPair");
+    node(title,"strong","",d.letter);
+    node(title,"small","",tr("剩余 ") + (ratio*100).toFixed(1)+"%");
+    const bar = node(b,"div","dashBar");
+    node(bar,"i",ratio < 0.1 ? "critical" : "").style.width = (1-ratio)*100+"%";
+    node(b,"small","",size(d.free)+tr(" 可用，共 ")+size(d.total));
+    const first = d.history?.[0];
+    if (first && first.ms < diskReport.at) {
+      const trend = node(b,"div","dashCurve");
+      trend.innerHTML = diskCurve(d,diskReport.at);
+      const diff = d.free-first.free;
+      node(trend,"span",diff < 0 ? "loss" : "",deltaText(diff));
+      trend.title = tr("可用空间变化") + " · " + stamp(first.ms) + " → " + stamp(diskReport.at);
+    }
+    b.title = tr("占用排查");
+  }
+  if (!drives.childElementCount) node(drives,"small","",tr("暂无磁盘采样"));
+  const grid = node(dash,"div","dashLists");
+  const recent = panel("最近项目", () => go(home),grid);
+  const growth = panel("今日目录增长", () => { period = 0; open(true); },grid);
+  const temporary = panel("临时工作", () => go({...home, temporary:true}));
+  function row(parent,path,detail,value) {
+    const b = button(parent,"",() => drill(path),"dashPair");
+    b.title = path;
+    const text = node(b,"span","");
+    node(text,"span","",byPath.get(path.toLowerCase()).name);
+    node(text,"small","",detail);
+    node(b,"strong","",value);
+    return b;
+  }
+  for (const part of [recent,temporary]) {
+    const items = visible.filter(e => e.temporary === (part === temporary)).slice(0,5);
+    for (const e of items) row(part,e.path,[...e.tools].join(" · "),e.time ? date(e.time).slice(5) : "—");
+    if (!items.length) node(part,"small","",tr("暂无匹配目录"));
+  }
+  const excluded = new Set((h?.excluded || []).map(e => e.path));
+  const keys = new Set(visible.map(e => e.path.toLowerCase()));
+  const gains = comparable && base ? directoryRanking(stats.items, base, h, comparable, excluded, "disk")
+    .filter(r => r.delta > 0 && keys.has(r.item.path.toLowerCase())).slice(0,5) : [];
+  for (const g of gains) {
+    const b = row(growth,g.item.path,tr("自 ") + stamp(g.first.ms),deltaText(g.delta));
+    const bar = node(b.firstChild,"div","dashBar");
+    node(bar,"i","").style.width = 100*g.delta/gains[0].delta+"%";
+  }
+  if (!gains.length) node(growth,"small","",points.length < 2 ? tr("暂无可比较的今日记录") : tr("没有匹配的增长目录"));
+  $("#count").textContent = visible.length + tr(" 个目录");
+  $("#detail").textContent = tr("搜索项目、工具或路径，容量卡片始终显示全局统计。");
+  area.scrollTop = scroll;
+}
