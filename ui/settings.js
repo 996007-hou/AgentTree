@@ -3,7 +3,7 @@ const prefFields = [
   "automatic",
   "tray",
   "startup",
-  "threshold",
+  "threshold", "dropMB",
   "interval",
   "recordMemory",
   "keepGrowth",
@@ -26,7 +26,7 @@ document.addEventListener("keydown", (e) => {
     openSettings("help");
   }
 });
-$("#threshold").oninvalid = () => showPanel("general");
+$("#dropMB").oninvalid = $("#threshold").oninvalid = () => showPanel("general");
 async function openSettings(panel) {
   countFeature("settings");
   renderCounts();
@@ -41,7 +41,7 @@ async function openSettings(panel) {
   for (const k of prefFields) {
     const el = $("#" + k);
     if (el.type === "checkbox") el.checked = prefs[k];
-    else el.value = prefs[k];
+    else el.value = prefs[k] ?? (k === "dropMB" ? 2048 : "");
   }
   $("#startup").disabled = !prefs.canStart;
   $("#loginHint").textContent = prefs.canStart
@@ -156,6 +156,11 @@ async function checkStatus() {
     intro.textContent = status.automatic
       ? tr("自动登记已开启，正在等待新的会话记录。")
       : tr("从本机工具导入已有项目，或手动选择目录。");
+  const warning = $("#dropAlert");
+  warning.hidden = !status.drop;
+  const message = status.drop ? status.drop[0] + tr(" 近 10 分钟内可用空间下降 ") +
+    size(status.drop[1]) + tr("，查看变化时间轴 →") : "";
+  if (warning.textContent !== message) warning.textContent = message;
   const el = $("#alert");
   el.hidden = !status.bytes;
   el.textContent = status.bytes
@@ -164,6 +169,15 @@ async function checkStatus() {
       tr("，查看空间分析 →")
     : "";
 }
+$("#dropAlert").onclick = async () => {
+  timelineOpen = true;
+  go({ ...home, analysis: "drives" });
+  await loadDiskTrend();
+  if (here().analysis === "drives") {
+    renderDisks();
+    $("#spaceTimeline")?.scrollIntoView({block:"start"});
+  }
+};
 $("#alert").onclick = () => go({ ...home, analysis: true });
 checkStatus();
 setInterval(checkStatus, 3000);

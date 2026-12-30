@@ -56,6 +56,7 @@
       <nav aria-label="目录树"></nav>
       <article>
         <div id="progress" hidden><progress aria-label="已完成的目录"></progress><span></span></div>
+        <button id="dropAlert" aria-live="polite" hidden></button>
         <button id="alert" hidden></button>
         <div id="notice" role="alert" hidden></div>
         <section id="analysis" hidden aria-label="空间分析"></section>
@@ -168,7 +169,7 @@
             </details>
             <div class="pref">
               <div><strong>重启后继续追踪文件增长</strong>
-                <small>下次完整统计时在本机保存登记范围、时间、文件标识和大小。范围改变后重新起算，关闭时清除保存的比较起点。</small>
+                <small>下次统计时在本机保存可读目录范围、时间、文件标识和大小。范围改变后重新起算，关闭时清除保存的比较起点。</small>
               </div>
               <input type="checkbox" role="switch" id="keepGrowth" aria-label="重启后继续追踪文件增长" />
             </div>
@@ -259,6 +260,10 @@
                 />
                 MB
               </div>
+            </div>
+            <div class="pref">
+              <div><strong>磁盘空间骤减提醒</strong><small>近 10 分钟内可用空间下降达到阈值时，提示窗口和托盘。设为 0 关闭。</small></div>
+              <div class="amount"><input type="number" id="dropMB" min="0" max="1048576" step="1" required aria-label="下降阈值 MB" /> MB</div>
             </div>
           </section>
           <section id="sources" hidden>

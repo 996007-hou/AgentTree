@@ -48,7 +48,12 @@ impl Baseline {
             total.logical = total.logical.checked_add(size.logical)?;
             files.insert((num(0), row[8..24].try_into().ok()?), size);
         }
-        Some(Self { at, files, total })
+        Some(Self {
+            at,
+            files,
+            total,
+            excluded: Default::default(),
+        })
     }
 }
 impl Cache {
@@ -62,19 +67,30 @@ impl Cache {
         let enabled = keep_growth(db)?;
         let stored = if enabled {
             db.query_row(
-                "SELECT ms FROM growth_base_v1 WHERE scope=? AND ms IS NOT NULL",
-                [&scope],
-                |r| r.get::<_, i64>(0),
+                "SELECT ms,scope FROM growth_base_v1 WHERE ms IS NOT NULL",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
             )
             .optional()?
+            .filter(|(_, s)| s.split('\n').next() == Some(scope.as_str()))
         } else {
             None
         };
-        let restored = if stored.is_some() && self.sources.is_empty() && !paths.is_empty() {
+        let restored = if let Some((_, saved_scope)) = &stored
+            && self.sources.is_empty()
+            && !paths.is_empty()
+        {
             db.query_row(
                 "SELECT ms,data FROM growth_base_v1 WHERE scope=?",
-                [&scope],
-                |r| Ok(Baseline::decode(r.get(0)?, r.get(1)?)),
+                [saved_scope],
+                |r| {
+                    Ok(Baseline::decode(r.get(0)?, r.get(1)?).and_then(|mut b| {
+                        if let Some((_, missing)) = saved_scope.split_once('\n') {
+                            b.excluded = serde_json::from_str(missing).ok()?;
+                        }
+                        Some(b)
+                    }))
+                },
             )
             .optional()?
             .flatten()
@@ -85,15 +101,22 @@ impl Cache {
             .poll_inner(paths, false, true, restored)
             .ok_or("未取得统计")?;
         if enabled {
+            let save_scope = match &self.base {
+                Some(base) if !base.excluded.is_empty() => {
+                    format!("{scope}\n{}", serde_json::to_string(&base.excluded)?)
+                }
+                _ => scope,
+            };
             let saved = if paths.is_empty() || (stored.is_none() && report["growth"].is_null()) {
                 db.execute("UPDATE growth_base_v1 SET scope=NULL,ms=NULL,data=NULL WHERE scope IS NOT NULL",[])
             } else if let Some(base) = &self.base
-                && stored != Some(base.at)
+                && (stored.as_ref().map(|x| x.0) != Some(base.at)
+                    || stored.as_ref().is_some_and(|x| x.1 != save_scope))
                 && !report["growth"].is_null()
             {
                 db.execute(
                     "UPDATE growth_base_v1 SET scope=?,ms=?,data=? WHERE id=1",
-                    params![scope, base.at, base.encode()],
+                    params![save_scope, base.at, base.encode()],
                 )
             } else {
                 Ok(0)

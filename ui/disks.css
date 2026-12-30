@@ -140,3 +140,19 @@
 .wholeDiskBar { display: block; width: 112px; height: 5px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .wholeDiskBar > span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
 .wholeDiskBar > .decrease { background: #25856b; }
+
+#dropAlert {
+  color:var(--ink); background:var(--top); border-left:4px solid #d97706;
+  text-align:left; padding:10px;
+}
+#spaceTimeline { margin:18px 0; font-size:14px; }
+#spaceTimeline summary { font-weight:600; padding:12px 0; cursor:pointer; }
+.spaceEvent {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(140px,22%) auto;
+  align-items:center; gap:14px; padding:12px; border-left:2px solid var(--sub);
+  font-variant-numeric:tabular-nums;
+}
+.spaceEvent small { display:block; color:var(--sub); margin-top:4px; }
+.spaceEvent i { display:block; height:5px; margin-top:6px; border-radius:4px; }
+.spaceEvent .loss i { background:#dc7927; }
+.spaceEvent .recovery i { background:#329781; }

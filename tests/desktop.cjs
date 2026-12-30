@@ -86,11 +86,11 @@ const { chromium } = require("playwright-core"),
               browse: {items:[{path:path+"\\demo.bin",name:"demo.bin",bytes:100,dir:false}],skipped:0},
               folderStats: {items:[{path:path+"\\demo.bin",size:sz(128),exclusive:sz(128),skipped:0}],total:sz(128),count:1,shared:sz(0)},
               pressure: {enabled:true,series:[
-                {ms:now-60000,drive:{total:1000,free:200,files:{}},memory:null,apps:[]},
+                {ms:now-60000,drive:{total:1000,free:200,files:{"pagefile.sys":{bytes:100,time:now-60000}}},memory:null,apps:[]},
                 {ms:now,drive:{total:1000,free:100,files:{"pagefile.sys":{bytes:200,time:now}}},
                   memory:{available:400,physical:800,commit:700,limit:900},apps:[{name:"Demo.exe",bytes:100,count:2}]},
               ]},
-              status: { automatic: true, discoveryRevision: window.discoveryRevision },
+              status: { drop: window.testDrop, automatic: true, discoveryRevision: window.discoveryRevision },
               progress: { done: 1, total: 3, paths: ["C:\\Alpha"], files: 600 },
               preview: {
                 items: rows,
@@ -248,6 +248,18 @@ const { chromium } = require("playwright-core"),
     assert.equal(await p.locator(".timeline button").count(), 4);
     await p.locator(".timeline button").last().click();
     assert.match(await p.innerText("#detail"), /Chat/);
+    await p.evaluate(async () => { window.testDrop = ["C:", 2147483648]; await checkStatus(); });
+    assert.match(await p.innerText("#dropAlert"), /C:.*2.0 GB/);
+    await p.click("#dropAlert");
+    await p.waitForSelector(".spaceEvent");
+    assert.match(await p.innerText(".spaceEvent"), /−100 B/);
+    await p.click(".spaceEvent button");
+    await p.waitForSelector("#pressureTime");
+    assert.match(await p.innerText("#pressureHistoryNote"), /最接近/);
+    assert.match(await p.innerText("#pressureSample"), /相比上次采样.*[+]100 B/);
+    await p.click("#pressureClose");
+    await p.evaluate(async () => { window.testDrop = null; await checkStatus(); });
+    assert.ok(await p.isHidden("#dropAlert"));
     await nav("磁盘总览");
     await p.waitForSelector(".driveTrend svg");
     await p.locator(".inspectDrive").first().click();

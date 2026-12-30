@@ -23,6 +23,7 @@ use winreg::{
 
 static PREFS: LazyLock<Mutex<Preferences>> = LazyLock::new(Default::default);
 static PARKED: AtomicBool = AtomicBool::new(false);
+static DROP: Mutex<Option<(String, u64)>> = Mutex::new(None);
 static ALERT: Mutex<Option<u64>> = Mutex::new(None);
 static OPENING: AtomicBool = AtomicBool::new(false);
 static SINCE: AtomicI64 = AtomicI64::new(0);
@@ -96,16 +97,19 @@ pub fn settings(change: Option<&str>) -> Result<Value> {
         if next.threshold_mb != prefs.threshold_mb {
             *ALERT.lock().unwrap() = None;
         }
+        if next.drop_mb != prefs.drop_mb {
+            *DROP.lock().unwrap() = None;
+        }
         *prefs = next;
         SINCE.store(since, SeqCst);
     }
     Ok(
-        json!({"keepGrowth":agenttree::usage::keep_growth(&index()?)?,"recordMemory":agenttree::pressure::enabled(&index()?)?,"version":env!("CARGO_PKG_VERSION"),"webview":tauri::webview_version().ok(),"automatic":SINCE.load(SeqCst)>0,"tray":prefs.tray,"threshold":prefs.threshold_mb,"interval":prefs.interval,"startup":autostart(None).unwrap_or(false),"canStart":initial.is_ok()}),
+        json!({"keepGrowth":agenttree::usage::keep_growth(&index()?)?,"recordMemory":agenttree::pressure::enabled(&index()?)?,"version":env!("CARGO_PKG_VERSION"),"webview":tauri::webview_version().ok(),"automatic":SINCE.load(SeqCst)>0,"tray":prefs.tray,"dropMB":prefs.drop_mb,"threshold":prefs.threshold_mb,"interval":prefs.interval,"startup":autostart(None).unwrap_or(false),"canStart":initial.is_ok()}),
     )
 }
 
 pub fn status() -> Value {
-    json!({"bytes":*ALERT.lock().unwrap(),"discovery":DISCOVERY_ERROR.lock().unwrap().clone(),"automatic":SINCE.load(SeqCst)>0,"discoveryRevision":DISCOVERY_REVISION.load(SeqCst)})
+    json!({"drop":*DROP.lock().unwrap(),"bytes":*ALERT.lock().unwrap(),"discovery":DISCOVERY_ERROR.lock().unwrap().clone(),"automatic":SINCE.load(SeqCst)>0,"discoveryRevision":DISCOVERY_REVISION.load(SeqCst)})
 }
 
 fn discover() {
@@ -158,14 +162,14 @@ pub fn sampled(report: &Value) {
     *ALERT.lock().unwrap() = growth(report, threshold);
 }
 
-fn decorate(app: &AppHandle, bytes: Option<u64>) {
+fn decorate(app: &AppHandle, (bytes, drop): (Option<u64>, Option<(String, u64)>)) {
     let Some(tray) = app.tray_by_id("agenttree") else {
         return;
     };
     let Some(icon) = app.default_window_icon() else {
         return;
     };
-    if let Some(n) = bytes {
+    if bytes.is_some() || drop.is_some() {
         let mut pixels = icon.rgba().to_vec();
         let w = icon.width();
         for y in 0..icon.height() / 2 {
@@ -179,10 +183,16 @@ fn decorate(app: &AppHandle, bytes: Option<u64>) {
             w,
             icon.height(),
         )));
-        let _ = tray.set_tooltip(Some(format!(
-            "AgentTree · 近一小时已记录增长 {:.1} MB",
-            n as f64 / 1048576.0
-        )));
+        let _ = tray.set_tooltip(Some(match drop {
+            Some((letter, n)) => format!(
+                "AgentTree · {letter} 近 10 分钟内可用空间下降 {:.1} MB",
+                n as f64 / 1048576.0
+            ),
+            None => format!(
+                "AgentTree · 近一小时已记录增长 {:.1} MB",
+                bytes.unwrap_or_default() as f64 / 1048576.0
+            ),
+        }));
     } else {
         let _ = tray.set_icon(Some(icon.clone()));
         let _ = tray.set_tooltip(Some("AgentTree · 工作目录"));
@@ -274,9 +284,16 @@ pub fn install(app: &mut tauri::App) -> Result<()> {
     thread::spawn(discover);
     thread::spawn(|| {
         loop {
-            if let Err(e) = index().and_then(|mut db| super::sample_disk_trend(&mut db)) {
-                eprintln!("无法记录磁盘容量 {e}");
-            }
+            let report = index().and_then(|mut db| super::sample_disk_trend(&mut db));
+            let prefs = PREFS.lock().unwrap();
+            *DROP.lock().unwrap() = match report {
+                Ok(r) => agenttree::preferences::disk_drop(&r, prefs.drop_mb),
+                Err(e) => {
+                    eprintln!("无法记录磁盘容量 {e}");
+                    None
+                }
+            };
+            drop(prefs);
             if let Err(e) = index().and_then(|mut db| agenttree::pressure::sample(&mut db)) {
                 eprintln!("无法记录占用快照 {e}");
             }
@@ -284,12 +301,13 @@ pub fn install(app: &mut tauri::App) -> Result<()> {
         }
     });
     thread::spawn(move || {
-        let mut displayed = None;
+        let mut displayed = (None, None);
         loop {
             thread::sleep(Duration::from_secs(1));
-            let current = *ALERT.lock().unwrap();
+            let bytes = *ALERT.lock().unwrap();
+            let current = (bytes, DROP.lock().unwrap().clone());
             if displayed != current {
-                decorate(&handle, current);
+                decorate(&handle, current.clone());
                 displayed = current;
             }
         }

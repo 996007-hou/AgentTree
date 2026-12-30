@@ -61,6 +61,12 @@ function renderPressureSample(series, index) {
   }
   html += "</div>";
 
+  const previous = series[index-1];
+  function fileChange(name, bytes) {
+    const before = previous?.drive.files?.[name]?.bytes;
+    if (before == null || previous.drive.total !== d.total) return "";
+    return " · " + tr("相比上次采样 ") + stamp(previous.ms) + " " + deltaText(bytes-before);
+  }
   const files = Object.entries(d.files || {}).sort((a, b) => b[1].bytes - a[1].bytes);
   html += tr("<h3>系统文件大小</h3>");
   html += files.length
@@ -69,7 +75,7 @@ function renderPressureSample(series, index) {
         label: pressureDrive + "\\" + name,
         bytes: file.bytes,
         detail: tr("修改于 ") + date(file.time) + " · " + tr("占磁盘 ") +
-          pressurePct(pressureShare(file.bytes, d.total)),
+          pressurePct(pressureShare(file.bytes, d.total)) + fileChange(name, file.bytes),
       })))
     : tr("<p>此盘未读到受监测的系统文件。</p>");
 
@@ -142,7 +148,7 @@ function pressureChart(series, selected, choose) {
   };
 }
 
-async function refreshPressure() {
+async function refreshPressure(targetMs) {
   const request = ++pressureRequest;
   const body = $("#pressureBody");
   $("#pressureRefresh").disabled = true;
@@ -169,7 +175,16 @@ async function refreshPressure() {
       renderPressureSample(series, index);
     };
     picker.onchange = () => choose(picker.selectedIndex);
-    choose(series.length - 1);
+    let selected = series.length - 1;
+    if (Number.isFinite(targetMs)) {
+      for (let i = 0; i < series.length; i++)
+        if (Math.abs(series[i].ms - targetMs) < Math.abs(series[selected].ms - targetMs)) selected = i;
+      if (Math.abs(series[selected].ms - targetMs) > 90000) {
+        selected = series.length - 1;
+        $("#pressureHistoryNote").textContent = tr("该时间附近没有采样，现显示当前用量。");
+      } else $("#pressureHistoryNote").textContent = tr("已定位到最接近所选时间的采样。");
+    }
+    choose(selected);
   } catch (error) {
     if (request === pressureRequest) body.textContent = tr("读取失败。") + error;
   } finally {
@@ -180,12 +195,12 @@ async function refreshPressure() {
   }
 }
 
-function openPressure(letter) {
+function openPressure(letter, targetMs) {
   countFeature("pressure");
   pressureDrive = letter;
   $("#pressureTitle").textContent = letter + tr(" 盘占用排查");
   if (!pressureDialog.open) pressureDialog.showModal();
-  refreshPressure();
+  refreshPressure(targetMs);
 }
 $("#pressureRefresh").onclick = refreshPressure;
 $("#pressureClose").onclick = () => pressureDialog.close();

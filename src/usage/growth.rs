@@ -5,6 +5,7 @@ use super::*;
 type Owners<'a> = HashMap<Identity, (Option<&'a PathBuf>, Size)>;
 
 pub(super) struct Baseline {
+    pub(super) excluded: BTreeSet<String>,
     pub(super) at: i64,
     pub(super) files: HashMap<Identity, Size>,
     pub(super) total: Size,
@@ -67,6 +68,7 @@ impl Gains {
 impl Baseline {
     pub(super) fn new(owners: &Owners, total: Size) -> Self {
         Self {
+            excluded: BTreeSet::new(),
             at: chrono::Utc::now().timestamp_millis(),
             total,
             files: owners.iter().map(|(&id, &(_, size))| (id, size)).collect(),
@@ -83,6 +85,9 @@ impl Baseline {
         let mut roots = serde_json::Map::new();
         for source in sources.values() {
             for (path, group) in &source.groups {
+                if group.skipped > group.links {
+                    continue;
+                }
                 all.merge(&group.gains);
                 if let Some(drive) = path.to_string_lossy().get(..2) {
                     drives

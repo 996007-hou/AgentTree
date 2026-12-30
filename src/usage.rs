@@ -405,6 +405,22 @@ impl Cache {
         }
     }
     fn report(&mut self) -> Value {
+        let excluded: BTreeSet<_> = self
+            .sources
+            .iter()
+            .filter(|(_, s)| s.groups.iter().any(|(_, g)| g.skipped > g.links))
+            .map(|(p, _)| crate::key(&p.to_string_lossy()))
+            .collect();
+        // A partial baseline must never count newly readable roots as new files.
+        if self.track
+            && excluded.len() < self.sources.len()
+            && self
+                .base
+                .as_ref()
+                .is_some_and(|b| !b.excluded.is_empty() && b.excluded != excluded)
+        {
+            self.base = None;
+        }
         if self.track && self.base.is_none() {
             for snapshot in self.sources.values_mut() {
                 for (_, g) in &mut snapshot.groups {
@@ -505,11 +521,34 @@ impl Cache {
                 .collect::<Vec<_>>()
         };
         let mut growth = Value::Null;
-        if self.track && !self.children && skipped == links && !self.sources.is_empty() {
-            let base = self
-                .base
-                .get_or_insert_with(|| Baseline::new(&owners, total));
+        if self.track && !self.children && excluded.len() < self.sources.len() {
+            // Growth has a narrower scope than the overall usage report.
+            let mut total = total;
+            if !excluded.is_empty() {
+                // Keep shared identities with at least one complete owner.
+                owners.clear();
+                total = Size::default();
+                for (_, g) in self
+                    .sources
+                    .values()
+                    .flat_map(|s| &s.groups)
+                    .filter(|(_, g)| g.skipped == g.links)
+                {
+                    for (&id, &size) in &g.files {
+                        if owners.insert(id, (None, size)).is_none() {
+                            total.add(size);
+                        }
+                    }
+                }
+            }
+            let base = self.base.get_or_insert_with(|| Baseline {
+                excluded: excluded.clone(),
+                ..Baseline::new(&owners, total)
+            });
             growth = base.compare(&self.sources, &owners, total);
+            if base.excluded != excluded {
+                growth["removed"] = Value::Null;
+            }
         }
         json!({"overlaps":overlaps,"byDrive":by_drive,"growth":growth,"total":total.value(),"shared":shared.value(),"count":owners.len(),"skipped":skipped,"items":items,"unwatched":unwatched,
             "incomplete":skipped>links,"largest":{"disk":top(disk),"logical":top(logical)}})

@@ -290,6 +290,7 @@ function renderDisks() {
     (failed.length ? tr("无法读取 ") + failed.join("、") + "。 " : "") +
     tr("折线显示近 24 小时内已记录的可用空间。减少可能来自任何应用。目录范围改变或记录不足时，变化显示为「—」。");
   area.append(note);
+  renderTimeline(area, rows.filter(r => (r.letter + tr(" 盘")).includes(q)), at);
   area.scrollTop = scroll;
 }
 
@@ -337,4 +338,76 @@ function driveChanges(el, row, at) {
     box.append(tr(" · 暂无可对比的增长文件"));
   }
   el.append(box);
+}
+
+// Adjacent samples cover disjoint intervals. Never assign changes across a gap
+// to a specific minute, process or project.
+let timelineOpen = true;
+let timelineLimit = 12;
+function spaceEvents(rows, at) {
+  const events = [];
+  for (const row of rows) {
+    let previous;
+    for (const point of [...row.history, {ms: at, free: row.free,
+      workspace: row.sampledWorkspace, comparable: !row.incomplete}]) {
+      if (previous && point.ms > previous.ms && point.free !== previous.free) {
+        const net = previous.comparable && point.comparable &&
+          previous.workspace != null && point.workspace != null
+          ? point.workspace - previous.workspace : null;
+        events.push({letter: row.letter, start: previous.ms, end: point.ms,
+          free: point.free - previous.free, net});
+      }
+      previous = point;
+    }
+  }
+  return events.sort((a,b) => b.end - a.end || Math.abs(b.free) - Math.abs(a.free));
+}
+
+function renderTimeline(area, rows, at) {
+  const events = spaceEvents(rows, at);
+  const box = document.createElement("details");
+  box.id = "spaceTimeline";
+  box.open = timelineOpen;
+  box.ontoggle = () => { if (box.isConnected) timelineOpen = box.open; };
+  const heading = document.createElement("summary");
+  heading.textContent = tr("空间变化时间轴 · 近 24 小时") + " (" + events.length + ")";
+  box.append(heading);
+  area.append(box);
+  if (!events.length) {
+    box.append(tr("尚无可比较的空间变化。"));
+    return;
+  }
+  const list = document.createElement("div");
+  box.append(list);
+  const more = button(box, tr("显示更多变化"), () => {
+    timelineLimit += 24;
+    draw();
+  });
+  function draw() {
+    list.replaceChildren();
+    const shown = events.slice(0, timelineLimit);
+    const peak = shown.reduce((max,e) => Math.max(max, Math.abs(e.free)), 1);
+    for (const e of shown) {
+      const line = document.createElement("div");
+      const desc = e.net == null ? tr("缺少同时段目录统计") :
+        tr("已登记目录净变化 ") + deltaText(e.net) + tr(" · 未解释差额 ") + deltaText(-e.free-e.net);
+      line.className = "spaceEvent";
+      const text = document.createElement("span");
+      text.textContent = e.letter + "  " + stamp(e.start) + " → " + stamp(e.end);
+      const note = document.createElement("small");
+      note.textContent = (e.end-e.start > 120000 ? tr("采样有间隔 · ") : "") + desc;
+      text.append(note);
+      const change = document.createElement("strong");
+      change.className = e.free < 0 ? "loss" : "recovery";
+      change.textContent = tr("可用空间 ") + deltaText(e.free);
+      const bar = document.createElement("i");
+      bar.style.width = Math.max(1, Math.abs(e.free)/peak*100) + "%";
+      change.append(bar);
+      line.append(text, change);
+      button(line, tr("占用排查"), () => openPressure(e.letter, e.end), "inspectDrive");
+      list.append(line);
+    }
+    more.hidden = shown.length >= events.length;
+  }
+  draw();
 }

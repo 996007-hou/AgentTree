@@ -128,3 +128,30 @@ fn optional_baseline_survives_restart_and_resets_on_scope_change() {
         0
     );
 }
+
+#[test]
+fn partial_growth_survives_restart_and_recovery_is_not_an_addition() {
+    let d = tempdir().unwrap();
+    let paths = [d.path().join("good"), d.path().join("offline")];
+    fs::create_dir(&paths[0]).unwrap();
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    agenttree::usage::set_keep_growth(&db, true).unwrap();
+    let scan = || Cache::tracking().scan_registered(&db, &paths).unwrap()["growth"].clone();
+    let first = scan();
+    assert_eq!(first["roots"].as_object().unwrap().len(), 1);
+    fs::write(paths[0].join("output"), [1; 17]).unwrap();
+    let next = scan();
+    assert_eq!(next["at"], first["at"]);
+    assert_eq!(next["added"]["logical"], 17);
+    assert_eq!(next["top"]["logical"][0]["bytes"], 17);
+    fs::create_dir(&paths[1]).unwrap();
+    fs::write(paths[1].join("old"), [2; 100]).unwrap();
+    assert_eq!(scan()["added"]["logical"], 0);
+    fs::rename(&paths[1], d.path().join("away")).unwrap();
+    fs::write(paths[0].join("output"), [3; 21]).unwrap();
+    let partial = scan();
+    assert_eq!(partial["added"]["logical"], 4);
+    assert!(partial["removed"].is_null());
+    fs::rename(d.path().join("away"), &paths[1]).unwrap();
+    assert_eq!(scan()["removed"]["logical"], 0);
+}

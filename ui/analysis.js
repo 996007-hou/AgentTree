@@ -124,7 +124,7 @@ function renderAnalysis() {
       () => drill(item.path),
     );
     b.title = item.path;
-    if (stats.growth) {
+    if (stats.growth && Object.hasOwn(stats.growth.roots, item.path)) {
       const focus = button(
         row,
         tr("文件增长"),
@@ -158,18 +158,20 @@ function drawFileGrowth(match) {
     data = stats.growth;
   if (!data) {
     box.innerHTML =
-      tr("<h3>文件增长</h3><small>文件增长需要全部登记目录读完。请查看上方未读到的目录，处理后按 F5 重试。</small>");
+      tr("<h3>文件增长</h3><small>没有可比较的完整目录，请检查访问权限后按 F5 重试。</small>");
     return;
   }
   if (!Object.hasOwn(data.roots, growthRoot)) growthRoot = "";
   const plus = data.added[metric],
-    minus = data.removed[metric];
+    minus = data.removed?.[metric];
+  const coverage = stats.incomplete ? tr("完整目录 ") + Object.keys(data.roots).length + "/" + stats.items.length : tr("全部目录");
   box.innerHTML = `<h3>${tr("文件增长")} <small>${tr("自")} ${date(data.at)} ${tr("起 · 前 10 项")}</small>
     <select id="growthRoot" aria-label="${tr("筛选文件增长目录")}"><option value="">${tr("全部工作目录")}</option></select></h3>
-    <div class="growthTotals">${tr("全部目录")}
+    <div class="growthTotals">${coverage}
       <span class="increase">${tr("增加")} ${size(plus)}</span>
-      <span class="decrease">${tr("减少")} ${size(minus)}</span>
-      <span>${tr("净变化")} ${deltaText(plus - minus)}</span></div>
+      ${minus == null ? tr("部分目录不可读，暂不计算减少和净变化") :
+        `<span class="decrease">${tr("减少")} ${size(minus)}</span>
+        <span>${tr("净变化")} ${deltaText(plus - minus)}</span>`}</div>
     <div id="changedFiles"></div>`;
   const roots = $("#growthRoot");
   for (const path of Object.keys(data.roots).sort()) {
