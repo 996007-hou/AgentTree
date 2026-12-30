@@ -1,5 +1,12 @@
 // Translate UI literals before inserting filenames, session titles or Git output.
 const englishLabels = {
+  "全部类别": "All categories",
+  "仅包含完整可读目录。": "Only fully readable folders included. ",
+  "增长类别": "Growth category",
+  "统计口径": "Size metric",
+  "榜内增长合计": "Listed increases",
+  "当前类别和口径下没有增长文件": "No growth for this category and metric",
+  "各榜独立取前 10 项，仅汇总榜内增长。类别按路径推测，跨榜可能重复。": "Each ranking totals its own top 10 increases. Path-based categories may overlap.",
   "采样时间（终点）": "Sample time (end)",
   "自选起点": "Custom start",
   "比较起点": "Compare from",

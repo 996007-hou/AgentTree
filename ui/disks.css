@@ -125,7 +125,6 @@
 }
 .driveChanges summary { cursor: pointer; color: var(--accent); }
 .driveChanges button { display: flex; width: 100%; font-size: 13px; }
-.driveChanges em { margin-right: auto; }
 .driveChanges strong { color: var(--accent); }
 .driveRow { row-gap: 14px; }
 .wholeDiskControls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
@@ -156,3 +155,18 @@
 .spaceEvent i { display:block; height:5px; margin-top:6px; border-radius:4px; }
 .spaceEvent .loss i { background:#dc7927; }
 .spaceEvent .recovery i { background:#329781; }
+
+.rankControls {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.rankControls select {width:auto;height:32px;margin:0;font-size:13px}
+.rankControls span {margin-left:auto;font-variant-numeric:tabular-nums}
+.rankFiles .rankFile {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(145px,auto);
+  gap:12px;border-top:1px solid var(--line);text-align:left;
+}
+.rankFile > span {display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:4px}
+.rankFile > span:last-child {text-align:right;font-variant-numeric:tabular-nums}
+.rankFile b,.rankFile small {overflow:hidden;text-overflow:ellipsis}
+.rankFile b {font-weight:500}
+.rankFile small {color:var(--sub);font-size:12px}
+.rankBar {background:var(--line);height:4px;border-radius:3px;overflow:hidden}
+.rankBar span {display:block;height:100%;background:var(--accent)}

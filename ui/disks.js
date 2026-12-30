@@ -309,22 +309,88 @@ function largestDrop(row, at) {
   return worst;
 }
 
-// Classify path components only. A matching name is a hint, never a writer identity.
-function growthKind(path) {
-  const dirs = path.toLowerCase().split(/[\\/]/).slice(0,-1);
-  if (dirs.includes("node_modules")) return tr("项目依赖");
-  if (dirs.some(d => [".cache", ".gradle", "__pycache__", ".next"].includes(d)))
-    return tr("可能的缓存");
-  if (dirs.some(d => ["target", "dist", "build", "obj"].includes(d)))
-    return tr("可能的构建产物");
-  return "";
+// Keep per-drive choices when lightweight capacity readings redraw the page.
+const driveRankState = new Map();
+const rankLabels = {
+  all: "全部类别", build: "可能的构建产物", cache: "可能的缓存",
+  dependencies: "项目依赖", other: "其他文件"
+};
+
+function rankedFiles(drive, kind, unit) {
+  const files = (kind === "all" ? drive : drive.categories?.[kind])?.[unit] || [];
+  return {files, subtotal:files.reduce((sum,f) => sum + f.bytes,0)};
+}
+
+function driveRanking(letter, growth, expanded) {
+  const drive = growth.drives[letter];
+  const state = driveRankState.get(letter) || {
+    open: expanded, kind:"all", unit:drive.disk?.length ? "disk" : "logical"
+  };
+  driveRankState.set(letter,state);
+  const details = document.createElement("details");
+  details.open = state.open;
+  details.ontoggle = () => { if (details.isConnected) state.open = details.open; };
+  const summary = document.createElement("summary");
+  summary.textContent = tr("本盘增长文件 · 自 ") + date(growth.at) + tr(" 起（独立比较时段）");
+  details.append(summary);
+  const controls = document.createElement("div");
+  controls.className = "rankControls";
+  const info = document.createElement("span");
+  info.setAttribute("role","status");
+  const list = document.createElement("div");
+  list.className = "rankFiles";
+  const note = document.createElement("small");
+  note.textContent = (globalStats.incomplete ? tr("仅包含完整可读目录。") : "") + tr("各榜独立取前 10 项，仅汇总榜内增长。类别按路径推测，跨榜可能重复。");
+  const filter = (key, label, labels) => {
+    const select = document.createElement("select");
+    select.setAttribute("aria-label",letter + " " + tr(label));
+    for (const [value, name] of Object.entries(labels)) select.add(new Option(tr(name),value));
+    select.value = state[key];
+    select.onchange = () => { state[key] = select.value; draw(); };
+    controls.append(select);
+  };
+  filter("kind","增长类别",rankLabels);
+  filter("unit","统计口径",{disk:"磁盘占用",logical:"文件大小"});
+  controls.append(info);
+  details.append(controls,list,note);
+  function draw() {
+    const {files,subtotal} = rankedFiles(drive,state.kind,state.unit);
+    info.textContent = files.length ? tr("榜内增长合计 ") + "+" + size(subtotal) : tr("当前类别和口径下没有增长文件");
+    list.replaceChildren();
+    for (const f of files) {
+      const b = button(list,"",() => api("locate", "", f.path),"rankFile");
+      b.title = tr("定位 ") + f.path;
+      const left = document.createElement("span");
+      const filename = document.createElement("b");
+      filename.textContent = name(f.path);
+      const path = document.createElement("small");
+      path.textContent = (state.kind === "all" && Object.hasOwn(rankLabels,f.kind) ?
+        tr(rankLabels[f.kind]) + " · " : "") + f.path;
+      left.append(filename,path);
+      const right = document.createElement("span");
+      const delta = document.createElement("strong");
+      delta.textContent = "+" + size(f.bytes);
+      const bar = document.createElement("span");
+      bar.className = "rankBar";
+      const fill = document.createElement("span");
+      fill.style.width = (100*f.bytes/files[0].bytes) + "%";
+      bar.append(fill);
+      const values = document.createElement("small");
+      values.textContent = (f.before == null ? tr("新出现") : size(f.before)) + " → " + size((f.before || 0)+f.bytes);
+      right.append(delta,bar,values);
+      b.append(left,right);
+    }
+  }
+  draw();
+  return details;
 }
 
 function driveChanges(el, row, at) {
   const worst = largestDrop(row, at);
   const growth = globalStats?.growth;
-  const files = growth?.drives[row.letter]?.disk || [];
-  if (!worst && !files.length) return;
+  const drive = growth?.drives?.[row.letter];
+  const hasGrowth = drive?.disk?.length || drive?.logical?.length;
+  if (!worst && !hasGrowth) return;
   const box = document.createElement("div");
   box.className = "driveChanges";
   if (worst) {
@@ -333,19 +399,8 @@ function driveChanges(el, row, at) {
       (net == null ? tr(" · 目录范围或数据不可比，无法拆分") :
         tr(" · 已登记目录净变化 ") + deltaText(net) + tr(" · 未解释差额 ") + deltaText(drop - net));
   }
-  if (files.length) {
-    const details = document.createElement("details");
-    details.open = !!worst;
-    const summary = document.createElement("summary");
-    summary.textContent = tr("本盘增长文件 · 自 ") + date(growth.at) + tr(" 起（独立比较时段）");
-    details.append(summary);
-    for (const file of files) {
-      const kind = growthKind(file.path);
-      const row = button(details, (kind ? "<small>" + esc(kind) + "</small>" : "") + "<em>" + esc(file.path) + "</em><strong>+" + size(file.bytes) +
-        "</strong>" + glyph("E8DA"), () => api("locate", "", file.path));
-      row.title = tr("定位 ") + file.path;
-    }
-    box.append(details);
+  if (hasGrowth) {
+    box.append(driveRanking(row.letter, growth, !!worst));
   } else if (worst) {
     box.append(tr(" · 暂无可对比的增长文件"));
   }

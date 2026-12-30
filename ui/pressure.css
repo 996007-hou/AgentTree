@@ -187,7 +187,6 @@
 .deltaLine .plus {background:#d67828}
 .deltaLine strong {text-align:right}
 #pressureDelta small {color:var(--sub)}
-.driveChanges button small {background:var(--active);border-radius:4px;padding:2px 5px}
 
 #pressureFromLabel[hidden] {display:none}
 #pressureView .pressurePick {

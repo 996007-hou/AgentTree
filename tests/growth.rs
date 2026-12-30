@@ -155,3 +155,31 @@ fn partial_growth_survives_restart_and_recovery_is_not_an_addition() {
     fs::rename(d.path().join("away"), &paths[1]).unwrap();
     assert_eq!(scan()["removed"]["logical"], 0);
 }
+
+#[test]
+fn drive_categories_rank_beyond_the_global_top_ten() {
+    let d = tempdir().unwrap();
+    let build = d.path().join("TARGET");
+    let cache = build.join(".cache");
+    let deps = cache.join("node_modules");
+    fs::create_dir_all(&deps).unwrap();
+    let paths = [d.path().to_owned(), build.clone()];
+    let mut c = Cache::tracking();
+    c.poll(&paths, false, true).unwrap();
+    for i in 0..12 {
+        fs::write(build.join(i.to_string()), vec![5; 32768 + i]).unwrap();
+    }
+    fs::write(cache.join("item"), [1; 8192]).unwrap();
+    fs::hard_link(cache.join("item"), cache.join("alias")).unwrap();
+    fs::write(deps.join("item"), [2; 4096]).unwrap();
+    let r = c.poll(&paths, false, true).unwrap();
+    let letter = d.path().to_string_lossy()[..2].to_ascii_uppercase();
+    let drive = &r["growth"]["drives"][letter];
+    let categories = &drive["categories"];
+    assert_eq!(drive["logical"].as_array().unwrap().len(), 10);
+    assert_eq!(categories["build"]["logical"].as_array().unwrap().len(), 10);
+    assert_eq!(categories["build"]["logical"][0]["bytes"], 32779);
+    assert_eq!(categories["cache"]["logical"].as_array().unwrap().len(), 1);
+    assert_eq!(categories["cache"]["disk"].as_array().unwrap().len(), 1);
+    assert_eq!(categories["dependencies"]["logical"][0]["bytes"], 4096);
+}

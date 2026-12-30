@@ -52,7 +52,10 @@ const { chromium } = require("playwright-core"),
         growth: {
           at: now - 9000,
           top,
-          drives: { "C:": top },
+          drives: { "C:": {...top, categories:{cache:{
+            disk:[{path:"C:\\Alpha\\.cache\\item.bin",bytes:8,before:12}],
+            logical:[{path:"C:\\Alpha\\.cache\\item.bin",bytes:5,before:10}]
+          }}} },
           added: sz(30),
           removed: sz(0),
           roots: {},
@@ -308,7 +311,17 @@ const { chromium } = require("playwright-core"),
     assert.equal(await p.locator("#pressureSample [role=meter]").count(), 1);
     await p.click("#pressureClose");
     assert.match(await p.innerText(".driveChanges"), /差额 \+70 B/);
-    await p.click(".driveChanges details button");
+    await p.selectOption(".rankControls select:first-child","build");
+    assert.equal(await p.locator(".rankFile").count(),0);
+    await p.selectOption(".rankControls select:first-child","cache");
+    assert.match(await p.innerText(".rankFiles"), /item.bin/);
+    assert.match(await p.innerText(".rankControls span"), /[+]8 B/);
+    await p.selectOption(".rankControls select:nth-child(2)","logical");
+    assert.match(await p.innerText(".rankFiles"), /10 B → 15 B/);
+    await p.evaluate(() => renderDisks());
+    assert.equal(await p.inputValue(".rankControls select:first-child"),"cache");
+    await p.click(".rankFile");
+    assert.ok(await p.evaluate(() => ops.includes("locate")));
     await nav("全盘增长检测");
     await p.locator(".wholeDiskControls button").first().click();
     await p.waitForSelector(".wholeDiskRow");

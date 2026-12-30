@@ -65,10 +65,12 @@ test("diagnostics compare allocations, matching temp scope and actual peak", () 
   assert.equal(context.pressureComparison(data,3),null);
   assert.equal(context.pressureComparison(data,0),null);
 });
-test("growth hints use directory components only", () => {
-  assert.equal(context.growthKind("C:/demo/target/debug/app.exe"), "可能的构建产物");
-  assert.equal(context.growthKind("C:/demo/node_modules/app/build/a"), "项目依赖");
-  assert.equal(context.growthKind("C:/demo/rebuild/target"), "");
+test("drive rankings use independent categories and sum only listed gains", () => {
+  const drive={disk:[{bytes:99}],categories:{cache:{disk:[{bytes:7},{bytes:3}],logical:[{bytes:4}]}}};
+  assert.equal(context.rankedFiles(drive,"cache","disk").subtotal,10);
+  assert.equal(context.rankedFiles(drive,"cache","logical").subtotal,4);
+  assert.equal(context.rankedFiles(drive,"build","disk").files.length,0);
+  assert.equal(context.rankedFiles(drive,"all","disk").subtotal,99);
 });
 
 test("custom interval rejects reversed, missing and cross-volume readings", () => {
