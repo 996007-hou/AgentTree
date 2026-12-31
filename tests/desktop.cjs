@@ -124,7 +124,9 @@ const { chromium } = require("playwright-core"),
               wholeDiskScan: { failed: [], files: 10, drives: [{ letter: "C:", at: now, previousAt: now - 60000,
                 unreadable: 0, links: 0, rows: [{ path: "C:\\Demo", bytes: 300, growth: 200 }] }] },
               wholeDiskProgress: { drive: "C:", files: 10 },
-              wholeDiskCompare: { failed: [], drives: [{ letter: "C:", at: now, previousAt: now - 60000, unreadable: 0, links: 0, rows: [{ path: path ? "C:\\Demo\\Child" : "C:\\Demo", bytes: 300, growth: 200 }] }] },
+              wholeDiskCompare: { failed: [], drives: [{ letter: "C:", at: now, previousAt: now - 60000, unreadable: 0, links: 0,
+                trend: path ? [{at:now-60000,bytes:100},{at:now,bytes:300}] : undefined,
+                rows: [{ path: path ? "C:\\Demo\\Child" : "C:\\Demo", bytes: 300, growth: 200 }] }] },
               wholeDiskFiles: [{ path: "C:\\Demo\\large.bin", bytes: 100, time: now }],
               backupList: [{name:"AgentTree-demo.sqlite", bytes: 100, time: now}],
               backupCreate: {name:"AgentTree-demo.sqlite"},
@@ -375,12 +377,15 @@ const { chromium } = require("playwright-core"),
     await p.fill("#search", "Demo");
     await p.click(".wholeDiskDrill");
     await p.waitForSelector(".wholeDiskScope");
+    assert.equal(await p.locator(".folderSample").count(), 2);
+    assert.match(await p.innerText(".folderTrend"), /单次最大增长 \+200 B/);
     assert.equal(await p.inputValue("#search"), "");
     assert.match(await p.innerText("#analysis"), /large\.bin/);
     await p.fill("#search", "child");
     assert.doesNotMatch(await p.innerText("#analysis"), /large\.bin/);
     await p.getByRole("button", {name:"返回全盘"}).click();
     await p.waitForSelector(".wholeDiskDrill");
+    assert.equal(await p.locator(".folderTrend").count(), 0);
     assert.equal(await p.inputValue("#search"), "Demo");
     assert.equal(await p.evaluate(() => ops.filter(op => op === "wholeDiskCompare").length), 1);
     await p.fill("#search", "");

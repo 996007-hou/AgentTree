@@ -13,6 +13,16 @@ for (const file of ["workspace.js", "disks.js", "pressure.js", "health.js"]) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../ui", file), "utf8"), context);
 }
 
+test("folder trends break growth streaks at gaps and keep real zero sizes", () => {
+  const changes = sizes => context.folderChanges(sizes.map((bytes, at) => ({ at, bytes })));
+  const report = changes([0, 40, null, 500, 515, 525]);
+  assert.deepEqual(Array.from(report.rows, row => row.delta), [null, 40, null, null, 15, 10]);
+  assert.equal(report.streak, 2);
+  assert.equal(report.peak.delta, 40);
+  assert.equal(changes([10, 50, 30]).streak, 0);
+  assert.equal(changes([10, null, 50]).peak, null);
+});
+
 test("arbitrary root subsets count a shared identity just once", () => {
   const size = disk => ({ disk, logical: disk * 2 });
   const paths = ["A", "B", "C"];

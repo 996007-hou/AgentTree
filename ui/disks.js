@@ -166,6 +166,8 @@ function renderWholeDisk() {
   // Whole-drive comparisons only. A folder comparison lists the direct subfolders of one drive.
   if (!wholeDiskScope && !wholeDiskReport.scope && wholeDiskReport.drives.some((drive) => drive.previousAt != null))
     area.append(wholeDiskTop(views, !!query || wholeDiskMinimum > 0));
+  const trend = wholeDiskReport.drives[0]?.trend;
+  if (wholeDiskScope && trend?.length) area.append(folderTrend(trend));
   for (const view of views) area.append(wholeDiskSection(view));
   if (wholeDiskScope) {
     const section = document.createElement("section"); section.className = "wholeDiskDrive";
@@ -189,6 +191,58 @@ function renderWholeDisk() {
     area.append(section);
   }
   area.scrollTop = scroll;
+}
+
+function folderChanges(points) {
+  let peak = null, streak = 0;
+  const rows = points.map(({ at, bytes }, i) => {
+    const prior = points[i - 1];
+    const delta = bytes != null && prior?.bytes != null && prior.at < at
+      ? bytes - prior.bytes : null;
+    streak = delta > 0 ? streak + 1 : 0;
+    if (delta > (peak?.delta ?? 0)) peak = { start: prior.at, end: at, delta };
+    return { at, bytes, delta };
+  });
+  return { rows, peak, streak };
+}
+
+function folderTrend(points) {
+  const { rows, peak, streak } = folderChanges(points);
+  const panel = document.createElement("section");
+  panel.className = "wholeDiskDrive folderTrend";
+  const title = document.createElement("h3");
+  title.textContent = wholeDiskText("目录大小趋势", "Folder size history");
+  const summary = document.createElement("small");
+  summary.textContent = peak
+    ? wholeDiskText("单次最大增长 ", "Largest increase ") + deltaText(peak.delta) +
+      " · " + stamp(peak.start) + " → " + stamp(peak.end)
+    : rows.some(row => row.delta != null)
+      ? wholeDiskText("相邻可比记录均无增长", "No increases between comparable scans")
+      : wholeDiskText("需要两次相邻的完整记录才能计算变化", "Two consecutive complete scans are needed");
+  if (streak >= 2) summary.textContent += wholeDiskText(
+    " · 最近连续增长 " + streak + " 次", " · Increased for " + streak + " consecutive intervals");
+  panel.append(title, summary);
+  const max = Math.max(1, ...rows.map(row => row.bytes ?? 0));
+  for (const { at, bytes, delta } of rows) {
+    const line = document.createElement("div");
+    line.className = "folderSample";
+    const time = document.createElement("span");
+    time.textContent = stamp(at);
+    const bar = document.createElement("span");
+    bar.className = "wholeDiskBar";
+    const fill = document.createElement("span");
+    fill.style.width = (bytes ?? 0) / max * 100 + "%";
+    bar.append(fill);
+    const total = document.createElement("span");
+    total.textContent = bytes == null ? wholeDiskText("记录缺失", "Gap") : size(bytes);
+    const change = document.createElement("strong");
+    change.textContent = delta == null ? "—" : deltaText(delta);
+    if (delta > 0) change.className = "increase";
+    if (delta < 0) change.className = "decrease";
+    line.append(time, bar, total, change);
+    panel.append(line);
+  }
+  return panel;
 }
 
 function wholeDiskRankControls(controls) {

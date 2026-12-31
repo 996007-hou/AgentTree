@@ -177,19 +177,27 @@ pub fn compare(db: &Connection, range: &str, scope: &str) -> Result<Value> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut drives = vec![];
     for (letter, raw) in snapshots {
+        if !scope.is_empty()
+            && !scope
+                .get(..2)
+                .is_some_and(|s| s.eq_ignore_ascii_case(&letter))
+        {
+            continue;
+        }
         let current: Snapshot = serde_json::from_str(&raw)?;
         let root_path = if scope.is_empty() {
             format!("{letter}\\")
         } else {
             scope.to_owned()
         };
-        let Some(root) = current.folders.get(&key(&root_path)) else {
+        let root_key = key(&root_path);
+        let Some(root) = current.folders.get(&root_key) else {
             continue;
         };
         let sql = if days == 0 {
-            "SELECT data FROM whole_disk_history WHERE letter=?1 AND at<?2 AND at>=?3 ORDER BY at DESC"
+            "SELECT at,data FROM whole_disk_history WHERE letter=?1 AND at<?2 AND at>=?3 ORDER BY at DESC"
         } else {
-            "SELECT data FROM whole_disk_history WHERE letter=?1 AND at<?2 AND at>=?3 ORDER BY at ASC"
+            "SELECT at,data FROM whole_disk_history WHERE letter=?1 AND at<?2 AND at>=?3 ORDER BY at ASC"
         };
         let mut past = db.prepare(sql)?;
         let cutoff = if days == 0 {
@@ -199,22 +207,44 @@ pub fn compare(db: &Connection, range: &str, scope: &str) -> Result<Value> {
         };
         let mut history = past.query(params![letter, current.at, cutoff])?;
         let mut previous = None;
+        let mut trend = Vec::new();
+        let point = |at: i64, folder: Option<&Folder>| {
+            let bytes = folder.filter(|f| f.unreadable == 0).map(|f| f.bytes);
+            json!({"at":at,"bytes":bytes})
+        };
         while let Some(row) = history.next()? {
-            let raw: String = row.get(0)?;
-            if let Ok(sample) = serde_json::from_str::<Snapshot>(&raw)
-                && sample.volume == current.volume
-            {
-                previous = Some(sample);
-                break;
+            let at: i64 = row.get(0)?;
+            let raw: String = row.get(1)?;
+            let sample = serde_json::from_str::<Snapshot>(&raw)
+                .ok()
+                .filter(|s| s.volume == current.volume && s.at == at);
+            // The last-scan trend uses the immediate predecessor, even if the
+            // ranking can fall back to an older snapshot of the same volume.
+            if !scope.is_empty() && (days > 0 || trend.is_empty()) {
+                trend.push(point(
+                    at,
+                    sample.as_ref().and_then(|s| s.folders.get(&root_key)),
+                ));
+            }
+            if previous.is_none() && sample.is_some() {
+                previous = sample;
+                if scope.is_empty() || days == 0 {
+                    break;
+                }
             }
         }
-        drives.push(report_scope(
+        let mut report = report_scope(
             &current,
             previous.as_ref(),
             &letter,
             root,
             !scope.is_empty(),
-        ));
+        );
+        if !scope.is_empty() {
+            trend.push(point(current.at, Some(root)));
+            report["trend"] = Value::Array(trend);
+        }
+        drives.push(report);
     }
     let failed = latest(db)?["failed"].clone();
     Ok(json!({"drives":drives,"failed":failed.as_array().cloned().unwrap_or_default()}))
@@ -608,7 +638,11 @@ mod tests {
         init(&db)?;
         db.execute("INSERT INTO whole_disk_snapshot VALUES('Z:','old')", [])?;
         let cancelled = AtomicBool::new(true);
-        let drive = vec![("Z:".to_owned(), Some("v".to_owned()), temp.path().to_owned())];
+        let drive = vec![(
+            "Z:".to_owned(),
+            Some("v".to_owned()),
+            temp.path().to_owned(),
+        )];
         assert!(scan_drives(&mut db, drive, vec![], &cancelled).is_err());
         assert!(scan_drives(&mut db, vec![], vec!["Y:".into()], &cancelled).is_err());
         assert_eq!(stored(&db)?.as_deref(), Some("old"));
@@ -646,9 +680,42 @@ mod tests {
         }
         let last = compare(&db, "last", "C:\\Demo")?;
         assert_eq!(last["drives"][0]["rows"][0]["growth"], 30);
+        assert_eq!(
+            last["drives"][0]["trend"],
+            json!([
+                {"at":6 * day,"bytes":70}, {"at":9 * day,"bytes":100}
+            ])
+        );
+        let mut partial = snapshot("volume", vec![folder("C:\\Demo", 2, 1)]);
+        partial.at = 7 * day;
+        db.execute(
+            "INSERT INTO whole_disk_history VALUES('C:',?1,?2)",
+            params![partial.at, serde_json::to_string(&partial)?],
+        )?;
+        let detail = compare(&db, "30", "c:\\Demo")?;
+        assert_eq!(
+            detail["drives"][0]["trend"],
+            json!([
+                {"at":day,"bytes":40}, {"at":6 * day,"bytes":70},
+                {"at":7 * day,"bytes":null}, {"at":9 * day,"bytes":100}
+            ])
+        );
+        assert_eq!(detail["drives"][0]["previousAt"], day);
+        assert!(compare(&db, "30", "")?["drives"][0].get("trend").is_none());
         assert_eq!(last["drives"][0]["rows"].as_array().unwrap().len(), 1);
         assert_eq!(compare(&db, "7", "")?["drives"][0]["previousAt"], 6 * day);
         assert_eq!(compare(&db, "30", "")?["drives"][0]["previousAt"], day);
+        let mut other = snapshot("other", vec![folder("C:\\Demo", 5, 0)]);
+        other.at = 8 * day;
+        db.execute(
+            "INSERT INTO whole_disk_history VALUES('C:',?1,?2)",
+            params![other.at, serde_json::to_string(&other)?],
+        )?;
+        let swapped = compare(&db, "last", "C:\\Demo")?;
+        assert_eq!(
+            swapped["drives"][0]["trend"],
+            json!([{"at":8 * day,"bytes":null}, {"at":9 * day,"bytes":100}])
+        );
         Ok(())
     }
 }
