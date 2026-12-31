@@ -11,7 +11,8 @@ function loadDiskTrend() {
 }
 let wholeDiskReport = null, wholeDiskLoaded = false, wholeDiskBusy = false, wholeDiskLoading = false;
 let wholeDiskProgress = "";
-let wholeDiskRange = "last", wholeDiskScope = "", wholeDiskFiles = [], wholeDiskDetailToken = 0;
+let wholeDiskRange = "last", wholeDiskScope = "", wholeDiskFiles = [];
+let wholeDiskReturn = null;
 // Ranking choices only redraw the loaded report and never start another scan.
 let wholeDiskSort = "growth", wholeDiskMinimum = 0;
 // Kept across redraws, like the space timeline.
@@ -60,20 +61,46 @@ function wholeDiskDuration(ms) {
 const wholeDiskRate = (rate) => rate == null ? "—" :
   (rate > 0 ? "+" : rate < 0 ? "−" : "") + size(Math.abs(rate)) + wholeDiskText("/小时", "/h");
 
-async function compareWholeDisk(scope = wholeDiskScope) {
-  const request = ++wholeDiskDetailToken;
-  wholeDiskScope = scope; wholeDiskFiles = [];
+async function compareWholeDisk(scope = wholeDiskScope, range = wholeDiskRange) {
+  if (wholeDiskBusy || wholeDiskLoading) return;
+  const entering = !wholeDiskScope && scope;
+  const returning = wholeDiskScope && !scope;
+  const saved = entering ? {
+    report: wholeDiskReport, range: wholeDiskRange, query: search.value,
+    minimum: wholeDiskMinimum, sort: wholeDiskSort, scroll: $("#analysis").scrollTop,
+  } : wholeDiskReturn;
   wholeDiskLoading = true;
-  if (here().analysis === "wholeDisk") renderWholeDisk();
+  wholeDiskProgress = wholeDiskText("正在读取目录记录…", "Loading folder records…");
+  renderWholeDisk();
   try {
-    const report = await api("wholeDiskCompare", wholeDiskRange, scope);
-    if (request !== wholeDiskDetailToken) return;
-    wholeDiskReport = wholeDiskNormalize(report, scope);
-    if (scope) {
-      try { const rows = await api("wholeDiskFiles", "", scope); if (request === wholeDiskDetailToken) wholeDiskFiles = rows; } catch {}
+    const report = returning && saved?.range === range ? saved.report :
+      wholeDiskNormalize(await api("wholeDiskCompare", range, scope), scope);
+    if (!report || (scope && !report.drives.length))
+      throw new Error(wholeDiskText("找不到该目录的扫描记录。", "No scan record for this folder."));
+    const files = scope ? await api("wholeDiskFiles", "", scope).catch(() => null) : [];
+    if (scope !== wholeDiskScope) {
+      wholeDiskReturn = returning ? null : saved;
+      wholeDiskMinimum = returning && saved ? saved.minimum : 0;
+      if (returning && saved) wholeDiskSort = saved.sort;
+      if (here().analysis === "wholeDisk") {
+        search.value = returning && saved ? saved.query : "";
+        $("#analysis").scrollTop = 0;
+      }
     }
-  } catch (e) { if (request === wholeDiskDetailToken) wholeDiskProgress = String(e); }
-  finally { if (request === wholeDiskDetailToken) { wholeDiskLoading = false; if (here().analysis === "wholeDisk") renderWholeDisk(); } }
+    wholeDiskScope = scope;
+    wholeDiskRange = range;
+    wholeDiskReport = report;
+    wholeDiskFiles = files;
+    wholeDiskProgress = "";
+  } catch (error) {
+    wholeDiskProgress = String(error);
+  } finally {
+    wholeDiskLoading = false;
+    if (here().analysis === "wholeDisk") {
+      renderWholeDisk();
+      if (returning && saved && !wholeDiskScope) $("#analysis").scrollTop = saved.scroll;
+    }
+  }
 }
 
 function renderWholeDisk() {
@@ -92,7 +119,7 @@ function renderWholeDisk() {
   range.setAttribute("aria-label", tr("比较范围"));
   for (const [value,label] of [["last","上次扫描"],["7","近 7 天"],["30","近 30 天"]]) range.add(new Option(tr(label), value));
   range.value = wholeDiskRange; range.disabled = wholeDiskBusy || wholeDiskLoading || !wholeDiskReport;
-  range.onchange = () => { wholeDiskRange = range.value; compareWholeDisk(); };
+  range.onchange = () => compareWholeDisk(wholeDiskScope, range.value);
   controls.append(range);
   if (wholeDiskReport) wholeDiskRankControls(controls);
   if (wholeDiskScope) {
@@ -100,7 +127,10 @@ function renderWholeDisk() {
     const parent = wholeDiskScope.replace(/\\[^\\]+\\?$/, "");
     if (parent && parent.length > 2) button(controls, tr("返回上级目录"), () => compareWholeDisk(parent));
     button(controls, tr("定位目录"), () => api("wholeDiskOpen", "", wholeDiskScope));
-    const label = document.createElement("span"); label.textContent = wholeDiskScope; controls.append(label);
+    const label = document.createElement("span");
+    label.className = "wholeDiskScope";
+    label.textContent = wholeDiskScope;
+    controls.append(label);
   }
   if (wholeDiskBusy) button(controls, tr("取消扫描"), async () => {
     await api("wholeDiskCancel");
@@ -141,7 +171,16 @@ function renderWholeDisk() {
     const section = document.createElement("section"); section.className = "wholeDiskDrive";
     const title = document.createElement("h3"); title.textContent = tr("当前目录大文件"); section.append(title);
     const note = document.createElement("small"); note.textContent = tr("当前直接文件大小和修改时间，无法据此确定文件增长量或写入者。"); section.append(note);
-    for (const file of wholeDiskFiles) {
+    const files = wholeDiskFiles?.filter(file => file.path.toLowerCase().includes(query));
+    if (!files?.length) {
+      const empty = document.createElement("p");
+      empty.textContent = !files
+        ? wholeDiskText("无法读取当前文件，请检查目录访问权限。", "Unable to read files. Check folder access.")
+        : query ? wholeDiskText("没有匹配的大文件", "No matching large files")
+        : wholeDiskText("当前目录没有可列出的直接文件", "No direct files to display");
+      section.append(empty);
+    }
+    for (const file of files || []) {
       const row = document.createElement("div"); row.className = "wholeDiskRow";
       const label = document.createElement("span"); label.textContent = file.path; label.title = file.path;
       const info = document.createElement("span"); info.textContent = size(file.bytes) + " · " + date(file.time);
@@ -250,12 +289,13 @@ function wholeDiskTop(views, filtered) {
     letter.title = drive.letter + wholeDiskText(" 盘", " drive");
     const place = document.createElement("div");
     place.className = "wholeDiskTopPath";
-    const path = document.createElement("span");
-    path.textContent = path.title = row.path;
+    const path = button(place, esc(row.path), () => compareWholeDisk(row.path), "wholeDiskDrill");
+    path.disabled = wholeDiskBusy || wholeDiskLoading;
+    path.title = tr("查看子目录") + " · " + row.path;
     const period = document.createElement("small");
     period.textContent = wholeDiskText("比较区间 ", "Compared ") + date(drive.previousAt) + " → " + date(drive.at) +
       " · " + wholeDiskDuration(elapsed);
-    place.append(path, period);
+    place.append(period);
     const figures = document.createElement("div");
     figures.className = "wholeDiskTopGrowth";
     const amount = document.createElement("strong");
@@ -268,7 +308,11 @@ function wholeDiskTop(views, filtered) {
     bar.append(fill);
     figures.append(amount, bar);
     item.append(rank, letter, place, figures);
-    button(item, wholeDiskText("复制路径", "Copy path"), () => copy(row.path));
+    const actions = document.createElement("div");
+    actions.className = "wholeDiskTopActions";
+    button(actions, tr("定位目录"), () => api("wholeDiskOpen", "", row.path));
+    button(actions, wholeDiskText("复制路径", "Copy path"), () => copy(row.path));
+    item.append(actions);
     list.append(item);
   });
   box.append(list);
@@ -348,7 +392,7 @@ function wholeDiskSection({ drive, compared, elapsed, rows, matched, value }) {
       figures.append(small);
     }
     line.append(path, figures);
-    button(line, tr("查看子目录"), () => compareWholeDisk(row.path));
+    button(line, tr("查看子目录"), () => compareWholeDisk(row.path)).disabled = wholeDiskBusy || wholeDiskLoading;
     button(line, wholeDiskText("复制路径", "Copy path"), () => copy(row.path));
     section.append(line);
   }
@@ -373,6 +417,7 @@ async function scanWholeDisk() {
   }, 750);
   try {
     wholeDiskReport = wholeDiskNormalize(await api("wholeDiskScan"));
+    wholeDiskReturn = null;
     wholeDiskScope = ""; wholeDiskRange = "last"; wholeDiskFiles = [];
     wholeDiskLoaded = true;
     wholeDiskProgress = tr("扫描完成");
