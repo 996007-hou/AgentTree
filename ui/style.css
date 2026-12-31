@@ -385,10 +385,12 @@ article {
   padding: 0 12px;
   position: relative;
 }
+/* Default columns keep a usable minimum and the last one fills the rest,
+   so narrow windows scroll sideways instead of crushing the text. */
 #columns,
 .row {
   display: grid;
-  grid-template-columns: var(--column-0, 31%) var(--column-1, 20%) var(--column-2, 9%) var(--column-3, 17%) var(--column-4, 23%);
+  grid-template-columns: var(--column-0, max(150px, 31%)) var(--column-1, max(118px, 20%)) var(--column-2, max(64px, 9%)) var(--column-3, max(96px, 17%)) var(--column-4, minmax(110px, 1fr));
   align-items: center;
 }
 #columns {
@@ -417,6 +419,39 @@ article {
   inset: 5px 5px;
   background: var(--accent);
 }
+/* The last grip stays inside the header so the clipped edge is still draggable. */
+.columnGrip.last {
+  transform: none;
+}
+.columnGrip.last:is(:hover, :active, :focus-visible)::after {
+  inset: 5px 0 5px 10px;
+}
+.columnResizing,
+.columnResizing * {
+  cursor: col-resize !important;
+}
+#columns .columnReset {
+  grid-row: 1;
+  justify-self: end;
+  position: relative;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  margin-right: 12px;
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--sub);
+}
+#columns .columnReset:hover {
+  background: var(--hover);
+  color: var(--accent);
+}
+#columns .columnReset i {
+  font-size: 13px;
+}
 #columns button {
   grid-row: 1;
   min-width: 0;
@@ -429,8 +464,8 @@ article {
   border-right: 1px solid var(--line);
   padding: 3px 12px;
 }
-#columns button:last-of-type {
-  border: 0;
+#columns .lastColumn {
+  border-right: 0;
 }
 #rows {
   overflow: auto;
@@ -448,6 +483,15 @@ article {
   padding: 0 12px;
   gap: 10px;
   white-space: nowrap;
+  /* Cells repeat the row highlight where wide columns overflow the row box. */
+  align-self: stretch;
+  background-color: inherit;
+}
+.row > span:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.row > span:last-child {
+  border-radius: 0 4px 4px 0;
 }
 .row > span:not(:first-child) {
   font-size: 13px;
@@ -571,7 +615,7 @@ select {
   }
   #columns,
   .row {
-    grid-template-columns: var(--column-0, 27%) var(--column-1, 25%) var(--column-2, 10%) var(--column-3, 17%) var(--column-4, 21%);
+    grid-template-columns: var(--column-0, max(140px, 27%)) var(--column-1, max(112px, 25%)) var(--column-2, max(56px, 10%)) var(--column-3, max(88px, 17%)) var(--column-4, minmax(100px, 1fr));
   }
   #bar button {
     padding: 7px;
@@ -581,7 +625,7 @@ select {
   }
 }
 .inside :is(#columns, .row) {
-  grid-template-columns: var(--column-0, 32%) var(--column-1, 25%) var(--column-2, 15%) var(--column-3, 28%);
+  grid-template-columns: var(--column-0, max(150px, 32%)) var(--column-1, max(118px, 25%)) var(--column-2, max(64px, 15%)) var(--column-3, minmax(110px, 1fr));
 }
 #usage {
   margin: 0 12px;

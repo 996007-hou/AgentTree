@@ -12,6 +12,50 @@ function loadDiskTrend() {
 let wholeDiskReport = null, wholeDiskLoaded = false, wholeDiskBusy = false, wholeDiskLoading = false;
 let wholeDiskProgress = "";
 let wholeDiskRange = "last", wholeDiskScope = "", wholeDiskFiles = [], wholeDiskDetailToken = 0;
+// Ranking choices only redraw the loaded report and never start another scan.
+let wholeDiskSort = "growth", wholeDiskMinimum = 0;
+const wholeDiskMinimums = [[0, ""], [2 ** 20, "1 MB"], [10 * 2 ** 20, "10 MB"],
+  [100 * 2 ** 20, "100 MB"], [2 ** 30, "1 GB"], [10 * 2 ** 30, "10 GB"]];
+// New copy for this page carries both languages instead of relying on shared label lookups.
+const wholeDiskText = (zh, en) => (document.documentElement.lang.startsWith("en") ? en : zh);
+
+// Reports saved by older versions may omit newer fields. Missing growth means no comparable baseline.
+function wholeDiskNormalize(report) {
+  if (!report || typeof report !== "object") return null;
+  const count = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
+  const time = (ms) => (Number.isFinite(ms) && ms > 0 ? ms : null);
+  const drives = (Array.isArray(report.drives) ? report.drives : [])
+    .filter((drive) => typeof drive?.letter === "string")
+    .map((drive) => ({
+      ...drive,
+      at: time(drive.at),
+      previousAt: time(drive.previousAt),
+      unreadable: count(drive.unreadable),
+      links: count(drive.links),
+      rows: (Array.isArray(drive.rows) ? drive.rows : [])
+        .filter((row) => typeof row?.path === "string")
+        .map((row) => ({
+          ...row,
+          bytes: count(row.bytes),
+          growth: Number.isFinite(row.growth) ? row.growth : null,
+          unreadable: count(row.unreadable),
+        })),
+    }));
+  return { ...report, drives, failed: Array.isArray(report.failed) ? report.failed : [] };
+}
+
+function wholeDiskDuration(ms) {
+  if (!(ms > 0)) return "—";
+  const minutes = Math.floor(ms / 60000);
+  if (!minutes) return wholeDiskText("不足 1 分钟", "<1 min");
+  const days = Math.floor(minutes / 1440), hours = Math.floor((minutes % 1440) / 60), rest = minutes % 60;
+  const [d, h, m] = wholeDiskText([" 天", " 小时", " 分钟"], [" d", " h", " min"]);
+  return days ? days + d + (hours ? " " + hours + h : "")
+    : hours ? hours + h + (rest ? " " + rest + m : "") : rest + m;
+}
+
+const wholeDiskRate = (rate) => rate == null ? "—" :
+  (rate > 0 ? "+" : rate < 0 ? "−" : "") + size(Math.abs(rate)) + wholeDiskText("/小时", "/h");
 
 async function compareWholeDisk(scope = wholeDiskScope) {
   const request = ++wholeDiskDetailToken;
@@ -21,7 +65,7 @@ async function compareWholeDisk(scope = wholeDiskScope) {
   try {
     const report = await api("wholeDiskCompare", wholeDiskRange, scope);
     if (request !== wholeDiskDetailToken) return;
-    wholeDiskReport = report;
+    wholeDiskReport = wholeDiskNormalize(report);
     if (scope) {
       try { const rows = await api("wholeDiskFiles", "", scope); if (request === wholeDiskDetailToken) wholeDiskFiles = rows; } catch {}
     }
@@ -44,6 +88,7 @@ function renderWholeDisk() {
   range.value = wholeDiskRange; range.disabled = wholeDiskBusy || wholeDiskLoading || !wholeDiskReport;
   range.onchange = () => { wholeDiskRange = range.value; compareWholeDisk(); };
   controls.append(range);
+  if (wholeDiskReport) wholeDiskRankControls(controls);
   if (wholeDiskScope) {
     button(controls, tr("返回全盘"), () => compareWholeDisk(""));
     const parent = wholeDiskScope.replace(/\\[^\\]+\\?$/, "");
@@ -62,58 +107,27 @@ function renderWholeDisk() {
   area.append(controls);
   const note = document.createElement("p");
   note.className = "driveNote";
-  note.textContent = tr("首次扫描建立本地记录，再次扫描显示增长排行。扫描所有可访问文件夹，显示最深四级目录。无法完整读取的目录不计算增长，跳过联接，硬链接可能重复计数。父子目录可能重叠，请勿相加。扫描可能需要数分钟。");
+  note.textContent = tr("首次扫描建立本地记录，再次扫描显示增长排行。扫描所有可访问文件夹，显示最深四级目录。无法完整读取的目录不计算增长，跳过联接，硬链接可能重复计数。父子目录可能重叠，请勿相加。扫描可能需要数分钟。") +
+    wholeDiskText("每小时增速 = 增长量 ÷ 比较时长，同一磁盘的目录共用比较时长。",
+      " Hourly rate = growth ÷ compared time. Folders on one drive share that time.");
   area.append(note);
   if (!wholeDiskLoaded && !wholeDiskLoading) {
     wholeDiskLoading = true;
     scan.disabled = true;
-    api("wholeDiskLatest").then(report => { wholeDiskReport = report; wholeDiskLoaded = true; })
+    api("wholeDiskLatest").then(report => { wholeDiskReport = wholeDiskNormalize(report); wholeDiskLoaded = true; })
       .catch(error => { wholeDiskLoaded = true; showReadError(error); })
       .finally(() => { wholeDiskLoading = false; if (here().analysis === "wholeDisk") renderWholeDisk(); });
   }
   if (!wholeDiskReport) return;
   if (wholeDiskReport.failed.length) area.append(tr("无法读取 ") + wholeDiskReport.failed.join("、"));
   const query = search.value.trim().toLowerCase();
-  const drives = [...wholeDiskReport.drives].sort((a, b) =>
-    (b.rows[0]?.growth || 0) - (a.rows[0]?.growth || 0));
-  for (const drive of drives) {
-    const matches = drive.rows.filter(row => row.path.toLowerCase().includes(query));
-    if (query && !drive.letter.toLowerCase().includes(query) && !matches.length) continue;
-    const section = document.createElement("section");
-    section.className = "wholeDiskDrive";
-    const heading = document.createElement("h3");
-    heading.textContent = drive.letter + (drive.previousAt ? tr(" 盘 · 增长排行") : tr(" 盘 · 初始目录大小"));
-    const period = document.createElement("small");
-    period.textContent = (drive.previousAt ? date(drive.previousAt) + " → " : "") + date(drive.at) +
-      " · " + drive.unreadable.toLocaleString() + tr(" 项无法读取") + " · " + drive.links.toLocaleString() + tr(" 项联接已跳过");
-    section.append(heading, period);
-    if (!matches.length) section.append(document.createTextNode(" · " + tr("没有可比较的增长目录")));
-    const largest = Math.max(1, ...matches.map(row => Math.abs(row.growth ?? row.bytes)));
-    for (const row of matches) {
-      const line = document.createElement("div");
-      line.className = "wholeDiskRow";
-      const path = document.createElement("span"), figures = document.createElement("div");
-      const amount = document.createElement("strong");
-      path.textContent = path.title = row.path;
-      amount.textContent = row.growth == null ? size(row.bytes) + (row.unreadable ? " *" : "") : deltaText(row.growth);
-      amount.title = tr("当前大小 ") + size(row.bytes) + (row.unreadable ? " · " + tr("部分项目未计入") : "");
-      figures.append(amount);
-      const bar = document.createElement("span"); bar.className = "wholeDiskBar";
-      const fill = document.createElement("span"); fill.className = (row.growth ?? 0) < 0 ? "decrease" : "";
-      fill.style.width = `${Math.min(100, Math.abs(row.growth ?? row.bytes) / largest * 100)}%`;
-      bar.append(fill); figures.append(bar);
-      if (row.growth != null) {
-        const current = document.createElement("small");
-        current.textContent = tr("当前大小 ") + size(row.bytes);
-        figures.append(current);
-      }
-      line.append(path, figures);
-      button(line, tr("查看子目录"), () => compareWholeDisk(row.path));
-      button(line, tr("复制路径"), () => copy(row.path));
-      section.append(line);
-    }
-    area.append(section);
-  }
+  // Drives with shown growth lead. Rate order matters when drives were compared over different times.
+  const tier = (view) => (!view.compared ? 2 : view.rows.length ? 0 : 1);
+  const lead = (view) => (view.compared && view.rows.length ? view.value(view.rows[0]) : null) ?? -Infinity;
+  const views = wholeDiskReport.drives.map((drive) => wholeDiskView(drive, query))
+    .filter((view) => !query || view.matched || view.drive.letter.toLowerCase().includes(query))
+    .sort((a, b) => tier(a) - tier(b) || lead(b) - lead(a) || a.drive.letter.localeCompare(b.drive.letter));
+  for (const view of views) area.append(wholeDiskSection(view));
   if (wholeDiskScope) {
     const section = document.createElement("section"); section.className = "wholeDiskDrive";
     const title = document.createElement("h3"); title.textContent = tr("当前目录大文件"); section.append(title);
@@ -127,6 +141,129 @@ function renderWholeDisk() {
     area.append(section);
   }
   area.scrollTop = scroll;
+}
+
+function wholeDiskRankControls(controls) {
+  const comparable = wholeDiskReport.drives.some((drive) => drive.previousAt != null);
+  const add = (id, label, options, current, apply) => {
+    const select = document.createElement("select");
+    select.id = id;
+    select.setAttribute("aria-label", label);
+    for (const [value, text] of options) select.add(new Option(text, value));
+    select.value = String(current);
+    select.disabled = !comparable;
+    if (!comparable) select.title = wholeDiskText("暂无比较起点", "No baseline yet");
+    select.onchange = () => {
+      apply(select.value);
+      renderWholeDisk();
+      $("#" + id)?.focus();
+    };
+    controls.append(select);
+  };
+  add("wholeDiskSortBy", wholeDiskText("排序方式", "Sort by"), [
+    ["growth", wholeDiskText("按增长量排序", "Sort by growth")],
+    ["rate", wholeDiskText("按每小时增速排序", "Sort by hourly rate")],
+  ], wholeDiskSort, (value) => { wholeDiskSort = value; });
+  add("wholeDiskMin", wholeDiskText("最小增长量", "Minimum growth"), wholeDiskMinimums.map(([bytes, label]) =>
+    [bytes, bytes ? wholeDiskText("增长 ≥ ", "Growth ≥ ") + label : wholeDiskText("增长量不限", "Any growth")]),
+  wholeDiskMinimum, (value) => { wholeDiskMinimum = Number(value) || 0; });
+}
+
+// Folders on one drive share its compared time, so their rate order equals their growth order.
+function wholeDiskView(drive, query) {
+  const compared = drive.previousAt != null;
+  const elapsed = compared && drive.at > drive.previousAt ? drive.at - drive.previousAt : null;
+  const matches = drive.rows.filter((row) => row.path.toLowerCase().includes(query)).map((row) => ({
+    ...row, rate: elapsed && row.growth != null ? (row.growth * 3600000) / elapsed : null,
+  }));
+  const rows = compared && wholeDiskMinimum > 0
+    ? matches.filter((row) => row.growth != null && row.growth >= wholeDiskMinimum) : matches;
+  const value = (row) => (!compared ? row.bytes : wholeDiskSort === "rate" ? row.rate : row.growth);
+  rows.sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity) ||
+    (b.growth ?? -Infinity) - (a.growth ?? -Infinity) || b.bytes - a.bytes);
+  return { drive, compared, elapsed, rows, matched: matches.length, value };
+}
+
+function wholeDiskSection({ drive, compared, elapsed, rows, matched, value }) {
+  const section = document.createElement("section");
+  section.className = "wholeDiskDrive";
+  const note = (text) => {
+    const line = document.createElement("div");
+    line.className = "wholeDiskEmpty";
+    line.textContent = text;
+    section.append(line);
+  };
+  const heading = document.createElement("h3");
+  heading.textContent = drive.letter + (compared ? tr(" 盘 · 增长排行") : tr(" 盘 · 初始目录大小"));
+  const period = document.createElement("small");
+  if (compared) {
+    const span = document.createElement("strong");
+    span.className = "wholeDiskSpan";
+    span.textContent = wholeDiskText("比较时长 ", "Compared over ") + wholeDiskDuration(elapsed);
+    period.append(span, " · " + date(drive.previousAt) + " → " + date(drive.at));
+  } else period.append(date(drive.at));
+  period.append(" · " + drive.unreadable.toLocaleString() + tr(" 项无法读取") +
+    " · " + drive.links.toLocaleString() + tr(" 项联接已跳过"));
+  section.append(heading, period);
+  const hint = !compared
+    ? wholeDiskRange === "last"
+      ? wholeDiskText("暂无比较起点，以下为当前目录大小。再次扫描后显示增长量和每小时增速。",
+        "No baseline yet. Showing current folder sizes. Scan again to see growth and hourly rates.")
+      : wholeDiskText("所选范围内没有更早的扫描，以下为当前目录大小。",
+        "No earlier scan in this range. Showing current folder sizes.")
+    : !elapsed
+      ? wholeDiskText("扫描时间顺序异常，无法计算每小时增速。", "Scan times are out of order, so hourly rates are unavailable.")
+      : elapsed < 3600000
+        ? wholeDiskText("比较时长不足 1 小时，每小时增速按比例换算。", "Under 1 hour compared. Hourly rates are extrapolated.")
+        : "";
+  if (hint) {
+    const text = document.createElement("small");
+    text.className = "wholeDiskHint";
+    text.textContent = hint;
+    section.append(text);
+  }
+  const hidden = matched - rows.length;
+  if (!rows.length && !hidden) note(tr("没有可比较的增长目录"));
+  const byRate = wholeDiskSort === "rate";
+  const largest = Math.max(1, ...rows.map((row) => Math.abs(value(row) ?? 0)));
+  for (const row of rows) {
+    const line = document.createElement("div");
+    line.className = "wholeDiskRow";
+    const path = document.createElement("span"), figures = document.createElement("div");
+    const amount = document.createElement("strong");
+    path.textContent = path.title = row.path;
+    const current = tr("当前大小 ") + size(row.bytes);
+    let detail = "";
+    amount.title = current + (row.unreadable ? " · " + tr("部分项目未计入") : "");
+    if (!compared) amount.textContent = size(row.bytes) + (row.unreadable ? " *" : "");
+    else if (row.growth == null) {
+      amount.textContent = wholeDiskText("无法比较", "Not comparable");
+      detail = current + (row.unreadable ? " *" : "");
+    } else {
+      const growth = deltaText(row.growth), rate = wholeDiskRate(row.rate);
+      amount.textContent = byRate ? rate : growth;
+      detail = (byRate ? growth : rate) + " · " + current;
+      amount.title = wholeDiskText("增长 ", "Growth ") + growth + " · " + wholeDiskText("增速 ", "Rate ") + rate +
+        " · " + wholeDiskText("比较时长 ", "Compared over ") + wholeDiskDuration(elapsed) + " · " + current;
+    }
+    figures.append(amount);
+    const bar = document.createElement("span"); bar.className = "wholeDiskBar";
+    const fill = document.createElement("span"); fill.className = (row.growth ?? 0) < 0 ? "decrease" : "";
+    fill.style.width = `${Math.min(100, Math.abs(value(row) ?? 0) / largest * 100)}%`;
+    bar.append(fill); figures.append(bar);
+    if (detail) {
+      const small = document.createElement("small");
+      small.textContent = detail;
+      figures.append(small);
+    }
+    line.append(path, figures);
+    button(line, tr("查看子目录"), () => compareWholeDisk(row.path));
+    button(line, tr("复制路径"), () => copy(row.path));
+    section.append(line);
+  }
+  if (hidden) note(wholeDiskText("已隐藏 " + hidden.toLocaleString() + " 个未达最小增长量的目录",
+    "Hidden below the minimum growth: " + hidden.toLocaleString()));
+  return section;
 }
 
 async function scanWholeDisk() {
@@ -144,7 +281,7 @@ async function scanWholeDisk() {
     } catch {} // Progress is advisory.
   }, 750);
   try {
-    wholeDiskReport = await api("wholeDiskScan");
+    wholeDiskReport = wholeDiskNormalize(await api("wholeDiskScan"));
     wholeDiskScope = ""; wholeDiskRange = "last"; wholeDiskFiles = [];
     wholeDiskLoaded = true;
     wholeDiskProgress = tr("扫描完成");

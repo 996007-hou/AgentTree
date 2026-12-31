@@ -9,7 +9,7 @@ use std::{
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Mutex, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
 };
@@ -38,8 +38,13 @@ struct Snapshot {
     folders: BTreeMap<String, Folder>,
 }
 
-fn walk(path: &Path, depth: usize, folders: &mut BTreeMap<String, Folder>) -> Result<Folder> {
-    if CANCEL.load(Relaxed) {
+fn walk(
+    path: &Path,
+    depth: usize,
+    folders: &mut BTreeMap<String, Folder>,
+    cancel: &AtomicBool,
+) -> Result<Folder> {
+    if cancel.load(Relaxed) {
         return Err("已取消全盘扫描".into());
     }
     let mut result = Folder {
@@ -50,13 +55,14 @@ fn walk(path: &Path, depth: usize, folders: &mut BTreeMap<String, Folder>) -> Re
         Ok(entries) => {
             result.listed = true;
             for entry in entries {
-                if CANCEL.load(Relaxed) {
+                if cancel.load(Relaxed) {
                     return Err("已取消全盘扫描".into());
                 }
+                // Stop at the first enumeration error: a failing handle can repeat it forever.
                 let Ok(entry) = entry else {
                     result.unreadable += 1;
                     result.listed = false;
-                    continue;
+                    break;
                 };
                 let Ok(meta) = entry.metadata() else {
                     result.unreadable += 1;
@@ -66,7 +72,7 @@ fn walk(path: &Path, depth: usize, folders: &mut BTreeMap<String, Folder>) -> Re
                 if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                     result.links += 1;
                 } else if meta.is_dir() {
-                    let child = walk(&entry.path(), depth + 1, folders)?;
+                    let child = walk(&entry.path(), depth + 1, folders, cancel)?;
                     result.bytes = result.bytes.saturating_add(child.bytes);
                     result.unreadable += child.unreadable;
                     result.links += child.links;
@@ -75,6 +81,10 @@ fn walk(path: &Path, depth: usize, folders: &mut BTreeMap<String, Folder>) -> Re
                     FILES.fetch_add(1, Relaxed);
                 }
             }
+        }
+        // Removed after its parent listed it: nothing is left to count, so the parent stays complete.
+        Err(error) if depth > 0 && error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(result);
         }
         Err(_) => result.unreadable += 1,
     }
@@ -264,23 +274,49 @@ pub fn cancel() {
 }
 
 pub fn scan(db: &mut Connection) -> Result<Value> {
-    let _guard = RUNNING.try_lock().map_err(|_| "全盘扫描正在运行")?;
+    // A panic in an earlier scan must not report "running" until restart.
+    let _guard = match RUNNING.try_lock() {
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(TryLockError::WouldBlock) => return Err("全盘扫描正在运行".into()),
+    };
     CANCEL.store(false, Relaxed);
     FILES.store(0, Relaxed);
     init(db)?;
-    let (drives, mut failed) = fixed_drives()?;
+    let (drives, failed) = fixed_drives()?;
+    let drives = drives
+        .into_iter()
+        .map(|drive| {
+            let path = PathBuf::from(format!("{}\\", drive.letter));
+            (drive.letter, drive.volume, path)
+        })
+        .collect();
+    scan_drives(db, drives, failed, &CANCEL)
+}
+
+/// Writes nothing when cancelled. A drive whose root cannot be fully listed is
+/// reported as failed and keeps its previous snapshot as the comparison baseline.
+fn scan_drives(
+    db: &mut Connection,
+    drives: Vec<(String, Option<String>, PathBuf)>,
+    mut failed: Vec<String>,
+    cancel: &AtomicBool,
+) -> Result<Value> {
     let mut snapshots = Vec::new();
     let mut reports = Vec::new();
-    for drive in drives {
-        let letter = drive.letter;
-        let Some(volume) = drive.volume else {
+    for (letter, volume, path) in drives {
+        let Some(volume) = volume else {
             failed.push(letter);
             continue;
         };
         *DRIVE.lock().unwrap() = letter.clone();
-        let path = PathBuf::from(format!("{}\\", letter));
         let mut folders = BTreeMap::new();
-        let root = walk(&path, 0, &mut folders)?;
+        let root = walk(&path, 0, &mut folders, cancel)?;
+        // Recheck the root: a drive lost mid-scan makes its folders look removed.
+        if !root.listed || fs::read_dir(&path).is_err() {
+            failed.push(letter);
+            continue;
+        }
         let snapshot = Snapshot {
             at: chrono::Utc::now().timestamp_millis(),
             volume,
@@ -299,7 +335,7 @@ pub fn scan(db: &mut Connection) -> Result<Value> {
         reports.push(report(&snapshot, previous.as_ref(), &letter, &root));
         snapshots.push((letter, snapshot, previous));
     }
-    if CANCEL.load(Relaxed) {
+    if cancel.load(Relaxed) {
         return Err("已取消全盘扫描".into());
     }
     let result = json!({"drives":reports,"failed":failed,"files":FILES.load(Relaxed)});
@@ -382,10 +418,84 @@ mod tests {
         fs::write(temp.path().join("a.bin"), [0; 10])?;
         fs::write(child.join("b.bin"), [0; 20])?;
         let mut rows = BTreeMap::new();
-        let root = walk(temp.path(), 0, &mut rows)?;
+        let root = walk(temp.path(), 0, &mut rows, &AtomicBool::new(false))?;
         assert_eq!(root.bytes, 30);
         assert_eq!(rows[&key(&child.to_string_lossy())].bytes, 20);
         assert_eq!(root.unreadable, 0);
+        Ok(())
+    }
+
+    fn stored(db: &Connection) -> Result<Option<String>> {
+        Ok(db
+            .query_row(
+                "SELECT data FROM whole_disk_snapshot WHERE letter='Z:'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    fn history_count(db: &Connection) -> Result<i64> {
+        Ok(db.query_row("SELECT COUNT(*) FROM whole_disk_history", [], |r| r.get(0))?)
+    }
+
+    #[test]
+    fn removed_folder_is_not_unreadable_but_missing_root_is() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let idle = AtomicBool::new(false);
+        let gone = temp.path().join("gone");
+        let mut rows = BTreeMap::new();
+        let child = walk(&gone, 1, &mut rows, &idle)?;
+        assert_eq!((child.bytes, child.unreadable), (0, 0));
+        assert!(rows.is_empty());
+        let root = walk(&gone, 0, &mut rows, &idle)?;
+        assert!(!root.listed);
+        assert_eq!(root.unreadable, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn unreadable_drive_keeps_previous_baseline() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mut db = Connection::open_in_memory()?;
+        init(&db)?;
+        let mut old = snapshot("v", vec![folder(&temp.path().to_string_lossy(), 5, 0)]);
+        old.at = chrono::Utc::now().timestamp_millis() - 1000;
+        let old = serde_json::to_string(&old)?;
+        db.execute("INSERT INTO whole_disk_snapshot VALUES('Z:',?1)", [&old])?;
+        let idle = AtomicBool::new(false);
+        let drive = |path: PathBuf| vec![("Z:".to_owned(), Some("v".to_owned()), path)];
+
+        let failed = scan_drives(&mut db, drive(temp.path().join("missing")), vec![], &idle)?;
+        assert_eq!(failed["failed"].as_array().unwrap().len(), 1);
+        assert_eq!(failed["failed"][0], "Z:");
+        assert!(failed["drives"].as_array().unwrap().is_empty());
+        assert_eq!(stored(&db)?.as_deref(), Some(old.as_str()));
+        assert_eq!(history_count(&db)?, 0);
+
+        fs::write(temp.path().join("a.bin"), [0; 10])?;
+        let done = scan_drives(&mut db, drive(temp.path().to_owned()), vec![], &idle)?;
+        assert!(done["failed"].as_array().unwrap().is_empty());
+        assert_eq!(done["drives"][0]["letter"], "Z:");
+        assert_ne!(stored(&db)?.as_deref(), Some(old.as_str()));
+        assert_eq!(history_count(&db)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_scan_writes_nothing() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        fs::write(temp.path().join("a.bin"), [0; 10])?;
+        let mut db = Connection::open_in_memory()?;
+        init(&db)?;
+        db.execute("INSERT INTO whole_disk_snapshot VALUES('Z:','old')", [])?;
+        let cancelled = AtomicBool::new(true);
+        let drive = vec![("Z:".to_owned(), Some("v".to_owned()), temp.path().to_owned())];
+        assert!(scan_drives(&mut db, drive, vec![], &cancelled).is_err());
+        assert!(scan_drives(&mut db, vec![], vec!["Y:".into()], &cancelled).is_err());
+        assert_eq!(stored(&db)?.as_deref(), Some("old"));
+        assert_eq!(history_count(&db)?, 0);
+        assert!(latest(&db)?.is_null());
         Ok(())
     }
 

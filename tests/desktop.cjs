@@ -259,6 +259,13 @@ const { chromium } = require("playwright-core"),
     assert(Math.abs((await secondWidth()) - (await p.locator(".row > span").nth(1).boundingBox()).width) < 2);
     await secondGrip.dblclick();
     assert(Math.abs((await secondWidth()) - beforeSecond) < 2);
+    const lastGrip = p.locator(".columnGrip").last();
+    await lastGrip.press("Shift+ArrowRight");
+    await grip.press("ArrowRight");
+    await p.locator(".columnReset").click();
+    assert(await p.locator(".columnReset").isHidden());
+    assert(Math.abs((await width()) - orig) < 2);
+    assert.equal(await p.evaluate(() => localStorage.getItem("projectColumnWidth4")), null);
 
     await nav("Codex");
     assert.equal(await total(), "60 B");
@@ -334,6 +341,13 @@ const { chromium } = require("playwright-core"),
     await p.locator(".wholeDiskControls button").first().click();
     await p.waitForSelector(".wholeDiskRow");
     assert.match(await p.innerText(".wholeDiskRow"), /\+200 B/);
+    await p.selectOption("#wholeDiskSortBy", "rate");
+    assert.match(await p.innerText(".wholeDiskRow"), /11\.7 KB\/小时/);
+    await p.selectOption("#wholeDiskMin", "1048576");
+    assert.equal(await p.locator(".wholeDiskRow").count(), 0);
+    await p.selectOption("#wholeDiskMin", "0");
+    assert.equal(await p.locator(".wholeDiskRow").count(), 1);
+    assert.equal(await p.evaluate(() => ops.filter(op => op === "wholeDiskScan").length), 1);
     await p.selectOption(".wholeDiskControls select", "7");
     await p.waitForFunction(() => !document.querySelector(".wholeDiskControls select").disabled);
     await p.getByRole("button", {name:"查看子目录"}).first().click();
@@ -397,11 +411,37 @@ const { chromium } = require("playwright-core"),
       renderAnalysis();
     });
     assert.equal(await p.locator("#trend svg").count(), 1);
-    await p.evaluate(() => {
+    const discoveryReads = await p.evaluate(async () => {
+      const before = ops.filter(action => action === "list").length;
       window.discoveryRevision = 1;
+      await Promise.all([checkStatus(), checkStatus()]);
+      await checkStatus();
+      return ops.filter(action => action === "list").length - before;
     });
-    await p.evaluate(() => checkStatus());
+    assert.equal(discoveryReads, 1);
     assert.equal(await p.evaluate(() => discoveryRevision), 1);
+    const race = await p.evaluate(async () => {
+      const core = window.__TAURI__.core;
+      const invoke = core.invoke;
+      let release;
+      const pending = new Promise(resolve => { release = resolve; });
+      try {
+        window.discoveryRevision = 2;
+        core.invoke = (cmd, args) => args.action === "list" ? pending : invoke(cmd, args);
+        const check = checkStatus();
+        await Promise.resolve();
+        const newer = links.slice();
+        links = newer;
+        release([]);
+        await check;
+        return [links === newer, discoveryRevision];
+      } finally {
+        core.invoke = invoke;
+      }
+    });
+    assert.deepEqual(race, [true, 1]);
+    await p.evaluate(() => checkStatus());
+    assert.equal(await p.evaluate(() => discoveryRevision), 2);
     assert.equal(await p.evaluate(() => ops.filter(x => x === "rescan" || x === "overview").length), 1);
     await p.click("#historyBtn");
     await p.waitForSelector("#historyList input");

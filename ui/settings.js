@@ -131,21 +131,35 @@ async function checkStatus() {
   if (document.hidden) return;
   if (here().analysis === "drives" && Date.now() - (diskReport?.at || 0) >= 30000) loadDiskTrend();
   const status = await api("status");
-  if (globalStats && status.automatic && status.discoveryRevision > discoveryRevision &&
-      !refreshing && !updatingDiscovery) {
+  // Apply each revision once, also one still pending after automatic registration was switched off.
+  const revision = Number(status.discoveryRevision) || 0;
+  if (globalStats && revision > discoveryRevision && !refreshing && !updatingDiscovery) {
     updatingDiscovery = true;
     try {
+      const base = links;
       const updated = await api("list");
-      // A manual refresh may have started while reading the list.
-      if (!refreshing) {
-        const paths = new Set(globalStats?.items.map(item => item.path.toLowerCase()) || []);
-        const nextPaths = new Set(updated.map(entry => entry.path.toLowerCase()));
-        const needsScan = updated.some(entry => !paths.has(entry.path.toLowerCase())) ||
-          links.some(entry => !nextPaths.has(entry.path.toLowerCase()));
-        links = updated;
-        discoveryRevision = status.discoveryRevision;
-        if (needsScan) await refresh(true, true);
-        else await showView();
+      // If another refresh replaced the list meanwhile, this result may be older. Retry on the next check.
+      if (!refreshing && links === base) {
+        const pathKey = (item) => item.path.toLowerCase();
+        const covered = new Set((globalStats.items || []).map(pathKey));
+        const before = new Set(base.map(pathKey));
+        const after = new Set(updated.map(pathKey));
+        // Scan only for roots that appear without statistics or disappear with them. Comparing with the previous
+        // list keeps roots missing from the statistics from triggering a scan on every revision.
+        const needsScan = [...after].some(p => !before.has(p) && !covered.has(p)) ||
+          [...before].some(p => !after.has(p) && covered.has(p));
+        discoveryRevision = revision;
+        if (needsScan) {
+          links = updated;
+          // The overview reuses the last result when the registered roots are unchanged and keeps folder caches.
+          await refresh();
+          // A successful refresh reads the status again, so do not show this older one.
+          return;
+        }
+        if (JSON.stringify(updated) !== JSON.stringify(base)) {
+          links = updated;
+          await showView();
+        }
       }
     } catch (error) {
       showReadError(error);

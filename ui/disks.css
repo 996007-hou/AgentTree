@@ -128,12 +128,17 @@
 .driveChanges strong { color: var(--accent); }
 .driveRow { row-gap: 14px; }
 .wholeDiskControls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+.wholeDiskControls select { width: auto; height: 32px; margin: 0; font-size: 13px; }
+.wholeDiskControls select:disabled { opacity: .5; }
 .wholeDiskDrive { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 12px 0; }
 .wholeDiskDrive h3 { margin: 0 0 6px; }
 .wholeDiskDrive > small { display: block; color: var(--sub); margin-bottom: 10px; }
+.wholeDiskDrive > .wholeDiskHint { margin-top: -6px; }
+.wholeDiskSpan { color: var(--ink); font-weight: 600; }
+.wholeDiskEmpty { border-top: 1px solid var(--line); padding: 6px 0 0; color: var(--sub); font-size: 13px; }
 .wholeDiskRow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding: 5px 0; }
 .wholeDiskRow > span { overflow-wrap: anywhere; }
-.wholeDiskRow > div { display: grid; justify-items: end; white-space: nowrap; }
+.wholeDiskRow > div { display: grid; justify-items: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .wholeDiskRow strong { color: var(--accent); }
 .wholeDiskRow small { color: var(--sub); }
 .wholeDiskBar { display: block; width: 112px; height: 5px; border-radius: 4px; background: var(--line); overflow: hidden; }

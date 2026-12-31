@@ -125,24 +125,38 @@ function renderRecent() {
   $("#detail").textContent = tr("点击记录定位工作目录");
 }
 
+// New labels carry their own English text until locale.js gains matching entries.
+const columnText = (zh, en) => (typeof language !== "undefined" && language === "en" ? en : zh);
+const columnLimit = (px) => Math.max(72, Math.min(2400, Math.round(px)));
+let columnScrollReady = false, columnScrollExpected = 0;
+
 function attachColumnResize(cols, inside) {
   const prefix = inside ? "file" : "project";
   const style = cols.parentElement.style;
-  const headers = [...cols.querySelectorAll("button")];
+  const headers = [...cols.querySelectorAll("button:not(.columnReset)")];
   const rows = $("#rows");
+  const keys = [], appliers = [];
+  const resetAll = document.createElement("button");
+  const updateResetAll = () => {
+    resetAll.hidden = !keys.some(key => Number(localStorage.getItem(key)) > 0);
+  };
   for (let i = 0; i < 5; i++) {
     const property = `--column-${i}`;
     const key = i === 0 ? prefix + "NameWidth" : prefix + "ColumnWidth" + i;
     const apply = (width) => {
-      if (width > 0) style.setProperty(property, width + "px");
+      if (width > 0) style.setProperty(property, columnLimit(width) + "px");
       else style.removeProperty(property);
     };
-    apply(i < headers.length ? Number(localStorage.getItem(key)) : 0);
+    const saved = Number(localStorage.getItem(key));
+    apply(i < headers.length && saved > 0 ? saved : 0);
     if (i >= headers.length) continue;
-    const header = headers[i];
+    keys.push(key);
+    appliers.push(apply);
+    const header = headers[i], last = i === headers.length - 1;
     header.style.gridColumn = String(i + 1);
+    header.classList.toggle("lastColumn", last);
     const grip = document.createElement("span");
-    grip.className = "columnGrip";
+    grip.className = last ? "columnGrip last" : "columnGrip";
     grip.style.gridColumn = String(i + 1);
     grip.tabIndex = 0;
     grip.title = tr("拖动调整列宽，双击恢复默认");
@@ -151,36 +165,107 @@ function attachColumnResize(cols, inside) {
     grip.setAttribute("aria-orientation", "vertical");
     cols.append(grip);
     const width = () => header.getBoundingClientRect().width;
+    let current = 0;
     const resize = (px, save) => {
-      const value = Math.max(72, Math.min(2400, Math.round(px)));
-      apply(value);
-      if (save) { localStorage.setItem(key, String(value)); persistUiState(); }
+      current = columnLimit(px);
+      apply(current);
+      if (save) {
+        localStorage.setItem(key, String(current));
+        persistUiState();
+        updateResetAll();
+      }
     };
-    const reset = () => { localStorage.removeItem(key); persistUiState(); apply(0); };
+    // Keep the dragged edge on screen, including the last column at the right border.
+    const reveal = () => {
+      const edge = header.offsetLeft + header.offsetWidth;
+      if (edge > rows.scrollLeft + rows.clientWidth) rows.scrollLeft = edge - rows.clientWidth;
+      syncColumnScroll();
+    };
+    const reset = () => {
+      localStorage.removeItem(key);
+      persistUiState();
+      apply(0);
+      updateResetAll();
+      syncColumnScroll();
+    };
     grip.ondblclick = reset;
     grip.onkeydown = (e) => {
       if (e.key === "Enter") reset();
       if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
         e.preventDefault();
-        resize(width() + (e.key === "ArrowLeft" ? -12 : 12), true);
+        const step = e.shiftKey ? 48 : 12;
+        resize(width() + (e.key === "ArrowLeft" ? -step : step), true);
+        reveal();
       }
     };
     grip.onpointerdown = (e) => {
       if (e.button !== 0) return;
       const start = e.clientX, initial = width();
-      grip.setPointerCapture(e.pointerId);
-      grip.onpointermove = (move) => resize(initial + move.clientX - start, false);
-      grip.onlostpointercapture = () => {
-        grip.onpointermove = null;
-        resize(width(), true);
+      let moved = false, done = false;
+      const root = document.documentElement;
+      // A click or the first half of a double-click must not save a width.
+      const finish = () => {
+        if (done) return;
+        done = true;
+        grip.onpointermove = grip.onlostpointercapture = null;
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        root.classList.remove("columnResizing");
+        if (moved && grip.isConnected) resize(current, true);
       };
+      grip.setPointerCapture(e.pointerId);
+      root.classList.add("columnResizing");
+      grip.onpointermove = (move) => {
+        if (!moved && Math.abs(move.clientX - start) < 2) return;
+        moved = true;
+        resize(initial + move.clientX - start, false);
+        reveal();
+      };
+      grip.onlostpointercapture = finish;
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
     };
   }
-  rows.addEventListener("scroll", syncColumnScroll);
-  cols.scrollLeft = rows.scrollLeft;
+  resetAll.type = "button";
+  resetAll.className = "columnReset";
+  resetAll.innerHTML = '<i aria-hidden="true">&#xE7A7;</i>';
+  resetAll.title = columnText("恢复全部默认列宽（双击分隔线只恢复单列）",
+    "Reset all column widths (double-click a divider to reset one)");
+  resetAll.setAttribute("aria-label", columnText("恢复全部默认列宽", "Reset all column widths"));
+  resetAll.style.gridColumn = String(headers.length || 1);
+  resetAll.onclick = () => {
+    for (const key of keys) localStorage.removeItem(key);
+    for (const apply of appliers) apply(0);
+    persistUiState();
+    updateResetAll();
+    headers[0]?.focus({ preventScroll: true });
+    syncColumnScroll();
+  };
+  updateResetAll();
+  cols.append(resetAll);
+  if (!columnScrollReady) {
+    columnScrollReady = true;
+    rows.addEventListener("scroll", syncColumnScroll, { passive: true });
+    cols.addEventListener("scroll", followColumnScroll, { passive: true });
+  }
+  syncColumnScroll();
+  // Rows repaint after the header, so align again once their width has settled.
+  requestAnimationFrame(syncColumnScroll);
 }
 
-function syncColumnScroll() { $("#columns").scrollLeft = $("#rows").scrollLeft; }
+function syncColumnScroll() {
+  const cols = $("#columns"), rows = $("#rows");
+  if (cols.scrollLeft !== rows.scrollLeft) cols.scrollLeft = rows.scrollLeft;
+  columnScrollExpected = cols.scrollLeft;
+}
+
+// Focus can scroll the hidden-overflow header on its own; pull the rows along with it.
+function followColumnScroll() {
+  const cols = $("#columns");
+  if (Math.abs(cols.scrollLeft - columnScrollExpected) < 1) return;
+  $("#rows").scrollLeft = cols.scrollLeft;
+  syncColumnScroll();
+}
 
 function renderDashboard() {
   const area = $("#analysis"), scroll = area.scrollTop;
