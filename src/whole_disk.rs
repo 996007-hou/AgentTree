@@ -16,6 +16,8 @@ use std::{
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 const DEPTH: usize = 4;
+/// Folders kept per report. Only these become JSON, however many folders a drive has.
+const ROWS: usize = 100;
 static RUNNING: Mutex<()> = Mutex::new(());
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static FILES: AtomicU64 = AtomicU64::new(0);
@@ -122,21 +124,36 @@ fn report_scope(
     children: bool,
 ) -> Value {
     let previous = previous.filter(|old| old.volume == current.volume);
-    let mut rows = current.folders.values().filter(|folder| folder.path != root.path && (!children || Path::new(&folder.path).parent().is_some_and(|p| key(&p.to_string_lossy()) == key(&root.path)))).filter_map(|folder| {
+    let scope = key(&root.path);
+    let candidates = current.folders.values().filter(|folder| {
+        folder.path != root.path
+            && (!children
+                || Path::new(&folder.path)
+                    .parent()
+                    .is_some_and(|p| key(&p.to_string_lossy()) == scope))
+    });
+    // The best ROWS candidates so far, best first: by growth, or by size without a baseline.
+    let mut top: Vec<(i128, &Folder, Option<i64>)> = Vec::with_capacity(ROWS + 1);
+    for folder in candidates {
         let before = previous.and_then(|old| comparable_before(old, folder));
         let growth = before.map(|bytes| folder.bytes as i128 - bytes as i128);
-        if !children && previous.is_some() && !growth.is_some_and(|n| n > 0) { return None; }
-        Some(json!({"path":folder.path,"bytes":folder.bytes,"growth":growth.map(|n| n.clamp(i64::MIN as i128, i64::MAX as i128) as i64),"unreadable":folder.unreadable}))
-    }).collect::<Vec<_>>();
-    rows.sort_by_key(|row| {
-        std::cmp::Reverse(
-            row["growth"]
-                .as_i64()
-                .map(i128::from)
-                .unwrap_or_else(|| i128::from(row["bytes"].as_u64().unwrap_or(0))),
-        )
-    });
-    rows.truncate(100);
+        if !children && previous.is_some() && !growth.is_some_and(|n| n > 0) {
+            continue;
+        }
+        // Rank by the reported value, so saturated growth ties like any other equal growth.
+        let growth = growth.map(|n| n.clamp(i64::MIN as i128, i64::MAX as i128) as i64);
+        let rank = growth.map_or(i128::from(folder.bytes), i128::from);
+        // After equal ranks: ties keep snapshot order, as a stable sort of every row would.
+        let at = top.partition_point(|(kept, ..)| *kept >= rank);
+        if at < ROWS {
+            top.insert(at, (rank, folder, growth));
+            top.truncate(ROWS);
+        }
+    }
+    let rows = top
+        .into_iter()
+        .map(|(_, folder, growth)| json!({"path":folder.path,"bytes":folder.bytes,"growth":growth,"unreadable":folder.unreadable}))
+        .collect::<Vec<_>>();
     json!({"letter":letter,"previousAt":previous.map(|old| old.at),"at":current.at,"unreadable":root.unreadable,"links":root.links,"rows":rows})
 }
 
@@ -407,6 +424,107 @@ mod tests {
         assert_eq!(rows[1]["growth"], 25);
         assert!(
             report(&now, Some(&snapshot("other", vec![])), "C:", &root)["previousAt"].is_null()
+        );
+    }
+
+    fn paths(report: &Value) -> Vec<&str> {
+        report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["path"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn keeps_the_largest_hundred_with_ties_in_path_order() {
+        let root = folder("C:\\", 0, 0);
+        // Mixed case: ties follow the case-insensitive snapshot order, not raw path order.
+        let tie = |i: u64| format!("C:\\{}{i:02}", ["tie", "TIE"][i as usize % 2]);
+        let mut rows = vec![root.clone(), folder("C:\\Small", 1, 0)];
+        rows.extend((0..60).map(|i| folder(&format!("C:\\Big{i:02}"), 1000 + i, 0)));
+        rows.extend((0..90).map(|i| folder(&tie(i), 500, 0)));
+        let result = report(&snapshot("v", rows), None, "C:", &root);
+        let expected = (0..60)
+            .rev()
+            .map(|i| format!("C:\\Big{i:02}"))
+            .chain((0..40).map(tie))
+            .collect::<Vec<_>>();
+        assert_eq!(paths(&result), expected);
+        let rows = result["rows"].as_array().unwrap();
+        assert!(rows.iter().all(|row| row["growth"].is_null()));
+    }
+
+    #[test]
+    fn incomplete_folders_take_no_growth_rank() {
+        let root = folder("C:\\", 0, 0);
+        let was = Folder {
+            listed: false,
+            ..folder("C:\\Was", 0, 1)
+        };
+        let old = snapshot("v", vec![root.clone(), was]);
+        let mut rows = vec![
+            root.clone(),
+            folder("C:\\Now", u64::MAX, 2), // unreadable in this scan
+            folder("C:\\Was", u64::MAX, 0), // unreadable in the baseline
+            folder("C:\\Was\\New", u64::MAX, 0), // new below a baseline listing that stopped early
+        ];
+        // New below the fully listed root, so each grew by its whole size.
+        rows.extend((0..120).map(|i| folder(&format!("C:\\Grow{i:03}"), 1 + i, 0)));
+        let result = report(&snapshot("v", rows), Some(&old), "C:", &root);
+        let expected = (20..120)
+            .rev()
+            .map(|i| format!("C:\\Grow{i:03}"))
+            .collect::<Vec<_>>();
+        assert_eq!(paths(&result), expected);
+        assert_eq!(result["rows"][0]["growth"], 120);
+        assert_eq!(result["rows"][99]["growth"], 21);
+    }
+
+    #[test]
+    fn direct_children_rank_growth_and_unbaselined_size_together() {
+        let root = folder("C:\\Demo", 0, 0);
+        let old = snapshot(
+            "v",
+            vec![
+                root.clone(),
+                folder("C:\\Demo\\Grew", 100, 0),
+                folder("C:\\Demo\\Huge", 0, 0),
+                folder("C:\\Demo\\Shrank", 500, 0),
+            ],
+        );
+        let now = snapshot(
+            "v",
+            vec![
+                root.clone(),
+                folder("C:\\Demo\\Apart", 300, 1), // no baseline: its size ties with Grew's growth
+                folder("C:\\Demo\\Grew", 400, 0),
+                folder("C:\\Demo\\Grew\\Deep", 9999, 0), // not a direct child
+                folder("C:\\Demo\\Huge", u64::MAX, 0),   // growth saturates at i64::MAX
+                folder("C:\\Demo\\Locked", u64::MAX, 1), // no baseline: size outranks saturated growth
+                folder("C:\\Demo\\Shrank", 450, 0),
+                folder("C:\\Other", 9999, 0), // outside the scope
+            ],
+        );
+        let result = report_scope(&now, Some(&old), "C:", &root, true);
+        let rows = result["rows"].as_array().unwrap();
+        let ranked = rows
+            .iter()
+            .map(|row| (row["path"].as_str().unwrap(), row["growth"].clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ranked,
+            [
+                ("C:\\Demo\\Locked", Value::Null),
+                ("C:\\Demo\\Huge", json!(i64::MAX)),
+                ("C:\\Demo\\Apart", Value::Null),
+                ("C:\\Demo\\Grew", json!(300)),
+                ("C:\\Demo\\Shrank", json!(-50)),
+            ]
+        );
+        assert_eq!(
+            rows[0],
+            json!({"path":"C:\\Demo\\Locked","bytes":u64::MAX,"growth":null,"unreadable":1})
         );
     }
 

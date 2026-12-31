@@ -19,6 +19,28 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.gitTabs {
+  flex-wrap: wrap;
+}
+/* Right-aligned, also when zoom wraps it below the tabs. */
+.gitTools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+#gitCount {
+  color: var(--sub);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.gitFind {
+  flex: 0 1 auto;
+  width: 320px;
+  min-width: 180px;
+  height: 32px;
+}
 #gitSummary,
 #gitList small {
   color: var(--sub);
@@ -47,6 +69,25 @@
 }
 #gitList small {
   margin-top: 5px;
+  font-size: 12px;
+}
+.gitEmpty {
+  margin: 0;
+  padding: 20px 12px;
+  color: var(--sub);
+  text-align: center;
+  line-height: 1.6;
+}
+.gitEmpty strong,
+.gitEmpty span {
+  display: block;
+}
+.gitEmpty strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.gitEmpty span {
+  margin-top: 4px;
   font-size: 12px;
 }
 #gitView [aria-pressed="true"] {

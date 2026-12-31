@@ -86,6 +86,14 @@ const { chromium } = require("playwright-core"),
         core: {
           invoke: async (_, { action, path, tool }) => {
             ops.push(action);
+            if (action === "git") {
+              if (tool) return { patch: "+demo", clipped: false };
+              return {
+                branch: "main",
+                files: [{ path: "one.js", code: " M" }, { path: "two.js", code: "??" }],
+                history: [{ id: "abc123456", title: "Demo fix", author: "Tester", time: 100 }],
+              };
+            }
             if (action === "rescan" || action === "overview") {
               await new Promise((r) => setTimeout(r, 650));
               return report;
@@ -275,12 +283,33 @@ const { chromium } = require("playwright-core"),
     assert.equal(await total(), "60 B");
     await nav("全部工作目录");
     await p.locator(".row").last().click();
+    await p.click("#more");
+    await p.click("#gitBtn");
+    await p.waitForSelector("#gitList button");
+    await p.fill(".gitFind input", "two");
+    assert.equal(await p.locator("#gitList button:visible").count(), 1);
+    await p.click("#gitHistory");
+    await p.fill(".gitFind input", "missing");
+    assert.equal(await p.locator("#gitList button:visible").count(), 0);
+    await p.fill(".gitFind input", "tester abc123");
+    assert.equal(await p.locator("#gitList button:visible").count(), 1);
+    await p.click("#gitChanges");
+    assert.equal(await p.inputValue(".gitFind input"), "two");
+    await p.click("#gitClose");
     await p.click("#pin");
     assert.match(await p.locator(".row").first().innerText(), /★ Beta/);
     await nav("收藏夹");
     assert.equal(await total(), "60 B");
     await nav("最近工作");
     assert.equal(await p.locator(".timeline button").count(), 4);
+    const ranges = p.locator('[data-recent="days"] button');
+    await ranges.first().click();
+    assert.equal(await p.locator(".timeline button").count(), 1);
+    await ranges.last().click();
+    const recentTools = p.locator('[data-recent="tool"] button');
+    await recentTools.filter({ hasText: "WorkBuddy" }).click();
+    assert.equal(await p.locator(".timeline button").count(), 1);
+    await recentTools.first().click();
     await p.locator(".timeline button").last().click();
     assert.match(await p.innerText("#detail"), /Chat/);
     await p.evaluate(async () => { window.testDrop = ["C:", 2147483648]; await checkStatus(); });
@@ -340,10 +369,12 @@ const { chromium } = require("playwright-core"),
     await nav("全盘增长检测");
     await p.locator(".wholeDiskControls button").first().click();
     await p.waitForSelector(".wholeDiskRow");
+    assert.equal(await p.locator(".wholeDiskTopRank").count(), 1);
     assert.match(await p.innerText(".wholeDiskRow"), /\+200 B/);
     await p.selectOption("#wholeDiskSortBy", "rate");
     assert.match(await p.innerText(".wholeDiskRow"), /11\.7 KB\/小时/);
     await p.selectOption("#wholeDiskMin", "1048576");
+    assert.equal(await p.locator(".wholeDiskTopRank").count(), 0);
     assert.equal(await p.locator(".wholeDiskRow").count(), 0);
     await p.selectOption("#wholeDiskMin", "0");
     assert.equal(await p.locator(".wholeDiskRow").count(), 1);
@@ -358,6 +389,11 @@ const { chromium } = require("playwright-core"),
     assert.equal(await p.locator(".healthList button").count(),2);
     assert.equal(await p.locator("#treemap button").count(),2);
     assert.match(await p.innerText(".healthTotals"), /40 B/);
+    await p.click('[data-health="sort:name"]');
+    await p.click('[data-health="filter:abnormal"]');
+    assert.equal(await p.locator(".healthList button").count(), 0);
+    await p.click('[data-health="filter:all"]');
+    await p.click('[data-health="sort:total"]');
     await p.locator(".healthList button").last().click();
     assert.match(await p.innerText(".healthHeader"),/Beta/);
     const locateBefore = await p.evaluate(() => ops.filter(op => op==="locate").length);
@@ -445,6 +481,23 @@ const { chromium } = require("playwright-core"),
     assert.equal(await p.evaluate(() => ops.filter(x => x === "rescan" || x === "overview").length), 1);
     await p.click("#historyBtn");
     await p.waitForSelector("#historyList input");
+    const visibleLinks = p.locator("#historyList label:visible");
+    await p.check("#historyAll");
+    await p.check("#historySelectedOnly");
+    await visibleLinks.first().locator("input").click();
+    assert.equal(await visibleLinks.count(), 2);
+    await p.click("#historyClearSelection");
+    assert.equal(await visibleLinks.count(), 0);
+    assert.match(await p.innerText("#historyCount"), /匹配 0.*已选 0/);
+    assert.ok(await p.isDisabled("#historySave"));
+    assert.ok(await p.isVisible("#historyNoMatch"));
+    await p.uncheck("#historySelectedOnly");
+    assert.equal(await visibleLinks.count(), 3);
+    await p.check("#historyAll");
+    await p.check("#historySelectedOnly");
+    await p.click("#historyAll");
+    assert.equal(await visibleLinks.count(), 0);
+    await p.uncheck("#historySelectedOnly");
     await p.fill("#historySearch", "Codex 临时工作");
     assert.equal(await p.locator("#historyList label:visible").count(), 1);
     await p.check("#historyAll");

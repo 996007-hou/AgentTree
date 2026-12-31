@@ -6,57 +6,104 @@ const healthKinds = {
   cache: ["可能的缓存", "#7452ad"],
   other: ["其他文件", "#50637c"],
 };
-let healthFilter = "all", healthPath = "";
+// New labels carry their own English text until locale.js gains matching entries.
+const healthText = (zh, en) => (typeof language !== "undefined" && language === "en" ? en : zh);
+// Missing sizes and activity times sort last. Ties fall back to the project name, then the path.
+const healthOrders = {
+  name: {label:healthText("项目名","Name"), note:healthText("按项目名排序 · 不含临时工作","By name · temporary work excluded")},
+  total: {label:healthText("总占用","Size"), note:tr("按磁盘占用排序 · 不含临时工作"), value:r => r.total},
+  recent: {label:healthText("最近活动","Last active"), value:r => r.time,
+    note:healthText("按最近活动排序 · 不含临时工作","Most recent first · temporary work excluded")},
+};
+const healthCollator = new Intl.Collator("zh-CN", {numeric:true});
+let healthFilter = "all", healthPath = "", healthShown = "", healthSort = "total", healthCache = null;
 
 function projectChecks(items, associations, now) {
   const day = 86400000, mb = 1024 * 1024;
   const projects = new Map();
-  for (const entry of associations) {
+  for (const entry of associations || []) {
+    if (!entry?.path) continue;
     const key = entry.path.toLowerCase();
     const p = projects.get(key) || {tools:new Set(), time:0};
     if (!entry.temporary) p.project = true;
     if (!entry.temporary && entry.name) p.label = entry.name;
-    p.tools.add(entry.tool);
+    if (entry.tool) p.tools.add(entry.tool);
     p.time = Math.max(p.time, entry.time || 0);
     projects.set(key,p);
   }
   const rows = [];
-  for (const item of items) {
-    const p = projects.get(item.path.toLowerCase());
+  for (const item of items || []) {
+    const p = item?.path && projects.get(item.path.toLowerCase());
     if (!p?.project) continue;
-    const total = item.size.disk;
+    // A missing size or time stays empty and never raises a flag.
+    const total = Number.isFinite(item.size?.disk) ? item.size.disk : null;
     const review = (item.profile?.cache?.disk || 0) + (item.profile?.build?.disk || 0);
     const days = p.time && now >= p.time ? Math.floor((now-p.time)/day) : null;
     const incomplete = item.skipped > (item.links || 0);
-    rows.push({item, total, review, days, incomplete, time:p.time, tools:[...p.tools],
-      label:p.label || name(item.path), stale:total >= 1024*mb && days != null && days >= 30,
-      heavy:!incomplete && review >= 512*mb && review >= total/2});
+    const stale = total >= 1024*mb && days != null && days >= 30;
+    const heavy = !incomplete && total != null && review >= 512*mb && review >= total/2;
+    rows.push({item, total, review, days, incomplete, stale, heavy, abnormal:incomplete || stale || heavy,
+      time:p.time || null, tools:[...p.tools], label:p.label || name(item.path)});
   }
-  return rows.sort((a,b) => b.total-a.total || a.item.path.localeCompare(b.item.path));
+  return healthSorted(rows, "total");
 }
 
-function renderHealth() {
+function healthSorted(rows, order) {
+  const value = healthOrders[order]?.value || (() => null);
+  return rows.sort((a,b) => {
+    const x = value(a), y = value(b);
+    return (x == null) - (y == null) || (y ?? 0) - (x ?? 0) ||
+      healthCollator.compare(a.label, b.label) || healthCollator.compare(a.item.path, b.item.path);
+  });
+}
+
+// Sorting and filters reuse rows built from the current snapshot and links.
+// An hourly rebuild keeps the 30-day flag current while the app stays open.
+function healthChecks() {
+  const now = Date.now(), hour = Math.floor(now / 3600000);
+  if (!healthCache || healthCache.stats !== stats || healthCache.links !== links || healthCache.hour !== hour)
+    healthCache = {stats, links, hour, rows:projectChecks(stats?.items, links, now)};
+  return healthCache.rows;
+}
+
+function renderHealth(focus = "") {
   const area = $("#analysis");
-  const rows = projectChecks(stats?.items || [], links, Date.now());
+  const rows = healthChecks();
   const query = search.value.trim().toLowerCase();
   const filtered = rows.filter(r => [r.label,r.item.path,...r.tools].join(" ").toLowerCase().includes(query));
-  const visible = filtered.filter(r => healthFilter === "all" || r[healthFilter]);
-  const current = visible.find(r => r.item.path === healthPath) || visible[0];
+  const visible = healthSorted(filtered.filter(r => healthFilter === "all" || r[healthFilter]), healthSort);
+  // A clicked project stays selected while visible. Otherwise keep the shown one, so reordering keeps the details.
+  const find = path => path && visible.find(r => r.item.path === path);
+  const current = find(healthPath) || find(healthShown) || visible[0];
+  if (current) healthShown = current.item.path;
   $("#count").textContent = visible.length + " / " + rows.length + tr(" 个项目");
   $("#detail").textContent = current?.item.path || "";
   $("#detail").title = current?.item.path || "";
-  area.innerHTML = tr('<div class="analysisTitle"><h2>项目空间体检</h2><small>按磁盘占用排序 · 不含临时工作</small></div>') +
+  area.innerHTML = '<div class="analysisTitle"><h2>' + tr("项目空间体检") + '</h2><small>' +
+    esc(healthOrders[healthSort].note) + '</small><div class="metrics" role="group" aria-label="' +
+    esc(healthText("排序方式","Sort by")) + '"></div></div>' +
     '<div class="healthFilters"></div><div class="healthBody"><div class="healthList"></div><section class="healthPanel"></section></div>';
+  // Each control redraws from the cached rows and keeps keyboard focus on its replacement.
+  const control = (parent, key, label, pressed, choose) => {
+    const b = button(parent, esc(label), () => { choose(); renderHealth(key); });
+    b.dataset.health = key;
+    b.setAttribute("aria-pressed", pressed);
+  };
+  const orders = area.querySelector(".metrics");
+  for (const [key,{label}] of Object.entries(healthOrders))
+    control(orders, "sort:" + key, label, key === healthSort, () => { healthSort = key; });
   const filters = area.querySelector(".healthFilters");
-  for (const [key,label] of [["all","全部项目"],["heavy","构建与缓存偏高"],["stale","长期无会话的大项目"]]) {
+  for (const [key,label] of [["all",tr("全部项目")],["abnormal",healthText("异常项目","Flagged projects")],
+    ["heavy",tr("构建与缓存偏高")],["stale",tr("长期无会话的大项目")]]) {
     const count = key === "all" ? filtered.length : filtered.filter(r => r[key]).length;
-    const tab = button(filters, tr(label) + " · " + count, () => { healthFilter = key; renderHealth(); });
-    tab.setAttribute("aria-pressed", key === healthFilter);
+    control(filters, "filter:" + key, label + " · " + count, key === healthFilter, () => { healthFilter = key; });
   }
+  area.querySelector('[data-health="' + focus + '"]')?.focus({preventScroll:true});
   const body = area.querySelector(".healthBody");
   const rules = document.createElement("p");
   rules.className = "healthRules";
-  rules.textContent = tr("构建与缓存合计至少 512 MB 且占项目一半时提示。至少 1 GB 且 30 天没有已知 AI 会话的项目单独列出。");
+  rules.textContent = tr("构建与缓存合计至少 512 MB 且占项目一半时提示。至少 1 GB 且 30 天没有已知 AI 会话的项目单独列出。") +
+    healthText("异常项目包含以上两类及统计不完整的项目。", " Flagged projects include both of these and any partial scans.");
   area.append(rules);
   if (!current) {
     body.textContent = !stats && refreshing ? tr("正在统计工作目录…") : tr("暂无匹配项目");
@@ -67,9 +114,11 @@ function renderHealth() {
   for (const r of visible) {
     const hint = r.incomplete ? tr("统计不完整") : r.heavy ? tr("构建与缓存偏高") :
       r.stale ? tr("长期无会话的大项目") : r.tools.join(" · ");
+    // The activity order shows the time it sorts by.
+    const when = healthSort !== "recent" ? "" : r.time ? date(r.time) : healthText("无活动记录","No recorded activity");
     const b = button(list, "<b>" + esc(r.label) + "</b><strong>" + size(r.total) +
-      "</strong><small>" + esc(hint) + "</small>", () => {
-      healthPath = r.item.path;
+      "</strong><small>" + esc([when,hint].filter(Boolean).join(" · ")) + "</small>", () => {
+      healthPath = healthShown = r.item.path;
       for (const entry of list.children) entry.setAttribute("aria-pressed", entry === b);
       $("#detail").textContent = $("#detail").title = healthPath;
       healthDetails(panel,r);

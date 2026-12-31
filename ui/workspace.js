@@ -77,19 +77,29 @@ function scanProgress() {
   };
 }
 
-function renderRecent() {
-  const area = $("#analysis");
-  const q = search.value.trim().toLowerCase();
-  const today = new Date();
+// Range and tool choices are kept in memory only, like the other analysis filters.
+let recentDays = 7, recentTool = "";
+const recentRanges = [
+  { days: 1, zh: "今天", en: "Today", none: "No dated activity today" },
+  { days: 3, zh: "近三天", en: "3 days", none: "No dated activity in the last three days" },
+  { days: 7, zh: "近七天", en: "7 days", none: "No dated activity in the last seven days" },
+];
+// New recent-work copy carries both languages until locale.js gains matching entries.
+const recentText = (zh, en) => (typeof language !== "undefined" && language === "en" ? en : zh);
+
+// One record per tool, folder and local day at that day's latest time. Reads the link list only.
+function recentRecords(entries, dayCount, tool, query, now = Date.now()) {
+  const today = new Date(now);
   today.setHours(0, 0, 0, 0);
   const days = new Map();
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < dayCount; i++) {
     const day = new Date(today);
     day.setDate(day.getDate() - i);
     days.set(date(day.getTime()).slice(0, 10), []);
   }
-  for (const entry of links) {
-    if (![entry.tool, entry.name, entry.path].join(" ").toLowerCase().includes(q)) continue;
+  for (const entry of entries) {
+    if (tool && entry.tool !== tool) continue;
+    if (![entry.tool, entry.name, entry.path].join(" ").toLowerCase().includes(query)) continue;
     const latest = new Map();
     for (const time of [...(entry.recent || []), entry.time]) {
       if (!time) continue;
@@ -98,16 +108,57 @@ function renderRecent() {
     }
     for (const [day, time] of latest) days.get(day).push({ ...entry, time });
   }
-  area.innerHTML = tr('<div class="analysisTitle"><h2>最近工作</h2><small>近 7 天 · 按工具和目录显示每天最后一次会话更新或登记</small></div>');
-  let count = 0, index = 0;
+  for (const list of days.values()) list.sort((a, b) => b.time - a.time);
+  const records = [...days.values()].flat();
+  return { days, recordCount: records.length,
+    folderCount: new Set(records.map(e => e.path.toLowerCase())).size };
+}
+
+function renderRecent() {
+  const area = $("#analysis");
+  const q = search.value.trim().toLowerCase();
+  const rank = t => (tools.includes(t) ? tools.indexOf(t) : tools.length);
+  const toolNames = [...new Set(links.map(e => e.tool))]
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  if (recentTool && !toolNames.includes(recentTool)) recentTool = "";
+  const range = recentRanges.find(r => r.days === recentDays) || recentRanges.at(-1);
+  const { days, recordCount, folderCount } = recentRecords(links, range.days, recentTool, q);
+  const tip = recentText("同一目录在多个工具或多天出现只计一次",
+    "A folder used by several tools or on several days counts once");
+  area.innerHTML = '<div class="analysisTitle"><h2>' + tr("最近工作") + "</h2><small>" +
+    recentText("按工具和目录显示每天最后一次会话更新或登记",
+      "Latest daily session update or registration by tool and folder") +
+    '</small></div><div class="summaryLine"><span title="' + esc(tip) + '"><strong>' +
+    folderCount + "</strong> " + tr("个目录") + " · " + recordCount + tr(" 条记录") + "</span></div>";
+  const toggles = (parent, key, label, choices, current, choose) => {
+    const group = document.createElement("div");
+    group.className = "metrics";
+    group.dataset.recent = key;
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    choices.forEach(([value, text], i) => {
+      button(group, esc(text), () => {
+        choose(value);
+        renderRecent();
+        // The redraw replaces these buttons, so keep keyboard focus on the same choice.
+        area.querySelector('[data-recent="' + key + '"]')?.children[i]?.focus();
+      }).setAttribute("aria-pressed", String(value === current));
+    });
+    parent.append(group);
+  };
+  toggles(area.querySelector(".analysisTitle"), "days", recentText("时间范围", "Time range"),
+    recentRanges.map(r => [r.days, recentText(r.zh, r.en)]), range.days, v => { recentDays = v; });
+  toggles(area.querySelector(".summaryLine"), "tool", recentText("按工具筛选", "Filter by tool"),
+    [["", recentText("全部工具", "All tools")], ...toolNames.map(t => [t, t])], recentTool,
+    v => { recentTool = v; });
+  let index = 0;
   for (const [day, entries] of days) {
     const label = [tr("今天"), tr("昨天")][index++] || day.slice(5);
     if (!entries.length) continue;
-    count += entries.length;
     const section = document.createElement("section");
     section.className = "timeline";
     section.innerHTML = "<h3>" + label + "<small>" + entries.length + tr(" 条</small></h3>");
-    for (const e of entries.sort((a, b) => b.time - a.time)) {
+    for (const e of entries) {
       const row = button(section, "<time>" + date(e.time).slice(-5) + "</time><em>" +
         esc(e.name || name(e.path)) + "</em><small>" + esc(e.tool) +
         (e.temporary ? tr(" · 临时工作") : "") + "</small><small>" +
@@ -120,8 +171,13 @@ function renderRecent() {
     }
     area.append(section);
   }
-  if (!count) area.append(q ? tr("没有匹配的记录") : tr("近七天暂无带时间的工作记录"));
-  $("#count").textContent = count + tr(" 条记录");
+  if (!recordCount) {
+    const empty = document.createElement("p");
+    empty.textContent = q || recentTool ? tr("没有匹配的记录") :
+      recentText(range.zh + "暂无带时间的工作记录", range.none);
+    area.append(empty);
+  }
+  $("#count").textContent = recordCount + tr(" 条记录") + " · " + folderCount + tr(" 个目录");
   $("#detail").textContent = tr("点击记录定位工作目录");
 }
 

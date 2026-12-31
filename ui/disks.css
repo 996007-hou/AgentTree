@@ -144,6 +144,17 @@
 .wholeDiskBar { display: block; width: 112px; height: 5px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .wholeDiskBar > span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
 .wholeDiskBar > .decrease { background: #25856b; }
+.wholeDiskTop { border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; margin: 12px 0; }
+.wholeDiskTop > summary { cursor: pointer; font-size: 15px; font-weight: 600; padding: 10px 0; }
+.wholeDiskTop > small { display: block; margin: -2px 0 10px; line-height: 1.6; }
+.wholeDiskTop > .wholeDiskEmpty { padding-bottom: 10px; }
+.wholeDiskTop ol { list-style: none; margin: 0 0 4px; padding: 0; }
+.wholeDiskTop li { display: grid; grid-template-columns: 2ch 2.4em minmax(0, 1fr) auto auto; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 5px 0; }
+.wholeDiskTopRank { color: var(--sub); text-align: right; font-variant-numeric: tabular-nums; }
+.wholeDiskTopPath > span { display: block; overflow-wrap: anywhere; }
+.wholeDiskTopPath > small { display: block; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.wholeDiskTopGrowth { display: grid; justify-items: end; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wholeDiskTopGrowth strong { color: var(--accent); }
 
 #dropAlert {
   color:var(--ink); background:var(--top); border-left:4px solid #d97706;
